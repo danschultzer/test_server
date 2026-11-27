@@ -19,17 +19,7 @@ defmodule TestServer.HTTP.Server.Httpd do
 
   @impl TestServer.HTTP.Server
   def start(instance, port, scheme, options, httpd_options) do
-    httpd_options =
-      options
-      |> ipfamily_bind_address()
-      |> Keyword.merge(httpd_options)
-      |> Keyword.put(:port, port)
-      |> Keyword.put(:modules, [__MODULE__])
-      |> Keyword.put_new(:server_name, ~c"Httpd Test Server")
-      |> Keyword.put_new(:document_root, ~c"/tmp")
-      |> Keyword.put_new(:server_root, ~c"/tmp")
-      |> Keyword.put_new(:handler_plug, {TestServer.HTTP.Plug, {__MODULE__, [], instance}})
-      |> put_tls_options(scheme, options[:tls])
+    httpd_options = httpd_options(options, instance, port, scheme, httpd_options)
 
     case :inets.start(:httpd, httpd_options) do
       {:ok, server_pid} ->
@@ -38,18 +28,36 @@ defmodule TestServer.HTTP.Server.Httpd do
 
         {:ok, server_pid, address, httpd_options, &:inets.stop(:httpd, &1)}
 
-      {:error, error} ->
-        {:error, error}
+      {:error, reason} ->
+        {:error, reason}
     end
+  end
+
+  defp httpd_options(options, instance, port, scheme, httpd_options) do
+    tls_options =
+      options
+      |> Keyword.get(:tls, [])
+      |> Keyword.put_new(:log_level, :warning)
+
+    options
+    |> Keyword.take([:ipfamily, :ip])
+    |> normalize_ipfamily_bind_address()
+    |> Keyword.merge(httpd_options)
+    |> Keyword.put(:port, port)
+    |> Keyword.put(:modules, [__MODULE__])
+    |> Keyword.put_new(:server_name, ~c"Httpd Test Server")
+    |> Keyword.put_new(:document_root, ~c"/tmp")
+    |> Keyword.put_new(:server_root, ~c"/tmp")
+    |> Keyword.put_new(:handler_plug, {TestServer.HTTP.Plug, {__MODULE__, [], instance}})
+    |> put_tls_options(scheme, tls_options)
   end
 
   # `:httpd` doesn't surface the actual TCP bind port when passing in the
   # `:any` and `:loopback` addresses so we translate it here. Also
   # `:bind_address` does not accept `:loopback`.
-  defp ipfamily_bind_address(options) do
+  defp normalize_ipfamily_bind_address(options) do
     ipfamily = Keyword.get(options, :ipfamily, :inet)
-    ip = Keyword.get(options, :ip)
-    options = Keyword.take(options, [:ipfamily])
+    {ip, options} = Keyword.pop(options, :ip)
 
     case ip do
       nil ->
@@ -81,8 +89,6 @@ defmodule TestServer.HTTP.Server.Httpd do
   defp put_tls_options(httpd_options, :http, _tls_options), do: httpd_options
 
   defp put_tls_options(httpd_options, :https, tls_options) do
-    tls_options = Keyword.put_new(tls_options, :log_level, :warning)
-
     Keyword.put(httpd_options, :socket_type, {:ssl, tls_options})
   end
 

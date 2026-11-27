@@ -60,8 +60,8 @@ if Code.ensure_loaded?(Plug.Cowboy) do
 
           {:ok, server_pid, address, cowboy_options, fn _ -> Cowboy.shutdown(instance) end}
 
-        {:error, error} ->
-          {:error, error}
+        {:error, reason} ->
+          {:error, reason}
       end
     end
 

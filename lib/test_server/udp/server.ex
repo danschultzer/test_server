@@ -4,11 +4,12 @@ defmodule TestServer.UDP.Server do
   alias TestServer.UDP.Instance
 
   @doc false
-  @spec start(TestServer.instance(), keyword()) :: {:ok, keyword()} | {:error, term()}
-  def start(instance, options) do
-    transport = validate_transport!(options)
-    port = TestServer.validate_port!(options)
-    {ipfamily, ip} = TestServer.validate_ip!(options)
+  @spec start(TestServer.instance(), keyword(), TestServer.stacktrace()) ::
+          {:ok, keyword()} | {:error, term()}
+  def start(instance, options, caller_stacktrace) do
+    transport = validate_transport!(options, caller_stacktrace)
+    port = TestServer.validate_port!(options, caller_stacktrace)
+    {ipfamily, ip} = TestServer.validate_ip!(options, caller_stacktrace)
 
     options =
       options
@@ -33,7 +34,7 @@ defmodule TestServer.UDP.Server do
     end
   end
 
-  defp validate_transport!(options) do
+  defp validate_transport!(options, stacktrace) do
     transport = Keyword.get(options, :transport, :udp)
 
     case transport in [:udp, :dtls] do
@@ -41,7 +42,9 @@ defmodule TestServer.UDP.Server do
         transport
 
       false ->
-        raise ArgumentError, "expected :transport to be :udp or :dtls, got: #{inspect(transport)}"
+        message = "expected :transport to be :udp or :dtls, got: #{inspect(transport)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
     end
   end
 
@@ -131,9 +134,15 @@ defmodule TestServer.UDP.Server do
               Map.put(peers, {address, port}, peer)
 
             false ->
-              message = "could not handle UDP data: peer process no longer accepts data"
+              options = Instance.options(instance)
+              message = "expected peer process to be alive"
 
-              send_error(socket, instance, RuntimeError.exception(message))
+              %{stacktrace: stacktrace} =
+                instance
+                |> Instance.peers()
+                |> Enum.find(&(&1.owner == peer))
+
+              send_error(socket, instance, {RuntimeError.exception(message), stacktrace}, options)
 
               peers
           end
@@ -144,7 +153,7 @@ defmodule TestServer.UDP.Server do
         exit(:shutdown)
 
       {:error, reason} ->
-        raise "could not receive UDP data: #{inspect(reason)}"
+        raise "expected UDP data, got UDP error: #{inspect(reason)}"
     end
   end
 
@@ -158,7 +167,7 @@ defmodule TestServer.UDP.Server do
         exit(:shutdown)
 
       {:error, reason} ->
-        raise "could not accept UDP peer: #{inspect(reason)}"
+        raise "expected listener to accept socket, got: #{inspect(reason)}"
     end
   end
 
@@ -210,93 +219,126 @@ defmodule TestServer.UDP.Server do
 
   defp assign_peer(instance, socket) do
     case Instance.dispatch(instance, {:peer, self(), socket}) do
-      {:ok, _peer, state} ->
-        socket_loop(instance, socket, state)
+      {:ok, peer, state} ->
+        socket_loop(instance, peer, socket, state)
 
       {:error, :not_found} ->
-        message =
-          "#{TestServer.format_instance(instance)} received an unexpected UDP peer"
-          |> append_formatted_peers(instance)
+        peers = Instance.peers(instance)
+        options = Instance.options(instance)
+        start_stacktrace = Keyword.fetch!(options, :stacktrace)
 
-        send_error(socket, instance, RuntimeError.exception(message))
+        formatted_peers =
+          case peers do
+            [] -> ""
+            _ -> " #{format_peers(peers)}"
+          end
+
+        message =
+          """
+          expected an available peer
+
+          The datagram is rejected because there are no available peers.#{formatted_peers}
+          """
+
+        error = {RuntimeError.exception(message), start_stacktrace}
+
+        send_error(socket, instance, error, options)
 
         socket
     end
   end
 
-  defp socket_loop(instance, {:udp, _, _, _} = socket, state) do
-    receive_socket_message(instance, socket, state)
+  defp format_peers(peers) do
+    """
+    The following peers were registered:
+
+    #{Instance.format_peers(peers)}\
+    """
   end
 
-  defp socket_loop(instance, {:dtls, raw_socket} = socket, state) do
+  defp socket_loop(instance, peer, {:udp, _, _, _} = socket, state) do
+    receive_socket_message(instance, peer, socket, state)
+  end
+
+  defp socket_loop(instance, peer, {:dtls, raw_socket} = socket, state) do
     case :ssl.setopts(raw_socket, active: :once) do
-      :ok -> receive_socket_message(instance, socket, state)
+      :ok -> receive_socket_message(instance, peer, socket, state)
       # This normally happens on client disconnects so no need to surface
       {:error, _reason} -> socket
     end
   end
 
-  defp receive_socket_message(instance, socket, state) do
+  defp receive_socket_message(instance, peer, socket, state) do
     raw_socket = elem(socket, 1)
 
     receive do
       {:udp, ^raw_socket, data} ->
-        handle_data(instance, socket, data, state)
+        handle_data(instance, peer, socket, data, state)
 
       {:ssl, ^raw_socket, data} ->
-        handle_data(instance, socket, data, state)
+        handle_data(instance, peer, socket, data, state)
 
       {:ssl_closed, ^raw_socket} ->
         {:ok, socket, state}
 
       {:ssl_error, ^raw_socket, reason} ->
-        message = "could not receive UDP data: #{inspect(reason)}"
+        message = "expected UDP data, got SSL error: #{inspect(reason)}"
 
-        {:error, RuntimeError.exception(message)}
+        {:error, {RuntimeError.exception(message), peer.stacktrace}}
 
       {:send, {options, stacktrace}} ->
-        handle_send(instance, socket, {options, stacktrace}, state)
+        handle_send(instance, stacktrace, socket, {options, stacktrace}, state)
     end
     |> case do
       {:ok, socket, state} ->
-        socket_loop(instance, socket, state)
+        socket_loop(instance, peer, socket, state)
 
       {:error, reason} ->
-        send_error(socket, instance, reason)
+        options = Instance.options(instance)
+
+        send_error(socket, instance, reason, options)
+
         socket
     end
   end
 
-  defp handle_data(instance, socket, data, state) do
+  defp handle_data(instance, peer, socket, data, state) do
     case Instance.dispatch(instance, {:handle, self(), data, state}) do
       {:reply, data, state} ->
-        send_data(data, socket, state)
+        send_data(data, peer.stacktrace, socket, state)
 
       {:ok, state} ->
         {:ok, socket, state}
 
       {:error, :not_found} ->
-        message =
-          "#{TestServer.format_instance(instance)} received unexpected UDP data"
-          |> append_formatted_data(data)
-          |> append_formatted_handlers(instance)
+        handlers =
+          Instance.handlers(instance)
+          |> Enum.filter(&(&1.peer_ref == peer.ref))
+          |> Enum.split_with(&(not &1.suspended))
 
-        {:error, RuntimeError.exception(message)}
+        message =
+          """
+          expected a handler to match data #{format_data(data)}
+
+          #{format_handlers(handlers)}
+          """
+
+        {:error, {RuntimeError.exception(message), peer.stacktrace}}
 
       {:error, reason} ->
         {:error, reason}
     end
   end
 
-  defp send_data(data, socket, state) do
+  defp send_data(data, stacktrace, socket, state) do
     case transport_send(socket, data) do
       :ok ->
         {:ok, socket, state}
 
       {:error, reason} ->
-        exception = RuntimeError.exception("could not send UDP reply: #{inspect(reason)}")
+        message = "expected to send UDP reply, got an error: #{inspect(reason)}"
 
-        {:error, exception}
+        {:error, {RuntimeError.exception(message), stacktrace}}
     end
   end
 
@@ -306,9 +348,9 @@ defmodule TestServer.UDP.Server do
 
   defp transport_send({:dtls, raw_socket}, data), do: :ssl.send(raw_socket, data)
 
-  defp handle_send(instance, socket, {options, stacktrace}, state) do
+  defp handle_send(instance, stacktrace, socket, {options, stacktrace}, state) do
     case Instance.dispatch(instance, {:send, options, state, stacktrace}) do
-      {:reply, data, state} -> send_data(data, socket, state)
+      {:reply, data, state} -> send_data(data, stacktrace, socket, state)
       {:ok, state} -> {:ok, socket, state}
       {:error, reason} -> {:error, reason}
     end
@@ -322,73 +364,29 @@ defmodule TestServer.UDP.Server do
     :ssl.close(raw_socket)
   end
 
-  defp send_error(socket, instance, {exception, stacktrace}) do
-    options = Instance.options(instance)
-    :ok = TestServer.report_error(instance, {exception, stacktrace}, options)
-    message = Exception.format(:error, exception, stacktrace)
+  defp send_error(socket, instance, {_exception, _stacktrace} = error, options) do
+    message = TestServer.report_error(instance, error, options)
 
     transport_send(socket, message)
   end
 
-  defp send_error(socket, instance, reason), do: send_error(socket, instance, {reason, []})
+  defp format_data(data), do: inspect(data)
 
-  defp append_formatted_data(message, data) do
-    """
-    #{message}:
-
-    #{inspect(data)}
-    """
-  end
-
-  defp append_formatted_handlers(message, instance) do
-    handlers = Enum.split_with(Instance.handlers(instance), &(not &1.suspended))
-
-    """
-    #{message}
-
-    #{format_handlers(handlers)}
-    """
-  end
+  defp format_handlers({[], []}), do: "There are no active handlers."
 
   defp format_handlers({[], suspended_handlers}) do
-    message = "No active handlers."
+    """
+    The following handlers have been processed:
 
-    case suspended_handlers do
-      [] ->
-        message
-
-      suspended_handlers ->
-        """
-        #{message} The following handlers have been processed:
-
-        #{Instance.format_handlers(suspended_handlers)}
-        """
-    end
+    #{Instance.format_handlers(suspended_handlers)}\
+    """
   end
 
   defp format_handlers({active_handlers, _suspended_handlers}) do
     """
-    Active handlers:
+    The following handlers are active:
 
-    #{Instance.format_handlers(active_handlers)}
-    """
-  end
-
-  defp append_formatted_peers(message, instance) do
-    """
-    #{message}
-
-    #{format_peers(Instance.peers(instance))}
-    """
-  end
-
-  defp format_peers([]), do: "No peers registered."
-
-  defp format_peers(peers) do
-    """
-    The following peers were registered:
-
-    #{Instance.format_peers(peers)}
+    #{Instance.format_handlers(active_handlers)}\
     """
   end
 end

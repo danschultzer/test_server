@@ -43,8 +43,8 @@ if Code.ensure_loaded?(Bandit) do
 
           {:ok, server_pid, address, bandit_options, &ThousandIsland.stop/1}
 
-        {:error, error} ->
-          {:error, error}
+        {:error, reason} ->
+          {:error, reason}
       end
     end
 
@@ -108,20 +108,20 @@ if Code.ensure_loaded?(Bandit) do
     # WebSocket
 
     @impl WebSock
-    def init({instance, websocket_ref, state}) do
-      {:ok, {instance, websocket_ref, state}}
+    def init({instance, websocket, state}) do
+      {:ok, {instance, websocket, state}}
     end
 
     @impl WebSock
-    def handle_in({data, opcode: opcode}, {instance, websocket_ref, state}),
-      do: WebSocket.handle_frame({opcode, data}, {instance, websocket_ref, state})
+    def handle_in({data, opcode: opcode}, {instance, websocket, state}),
+      do: WebSocket.handle_frame({opcode, data}, {instance, websocket, state})
 
     @impl WebSock
-    def handle_info({:send, {options, stacktrace}}, {instance, websocket_ref, state}),
-      do: WebSocket.handle_info({:send, {options, stacktrace}}, {instance, websocket_ref, state})
+    def handle_info({:send, {options, stacktrace}}, {instance, websocket, state}),
+      do: WebSocket.handle_info({:send, {options, stacktrace}}, {instance, websocket, state})
 
-    def handle_info(_, {instance, websocket_ref, state}),
-      do: {:ok, {instance, websocket_ref, state}}
+    def handle_info(_, {instance, websocket, state}),
+      do: {:ok, {instance, websocket, state}}
 
     @impl WebSock
     def terminate(_reason, _state), do: :ok

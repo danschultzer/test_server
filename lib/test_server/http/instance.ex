@@ -19,9 +19,9 @@ defmodule TestServer.HTTP.Instance do
         ) ::
           {:ok, %{ref: TestServer.HTTP.handler_ref()}}
   def register({TestServer.HTTP, instance_pid}, {:handle, options, stacktrace}) do
-    options = put_match_function(options)
+    options = put_match_function(options, stacktrace)
 
-    validate_plug!(options, :to)
+    validate_plug!(options, :to, stacktrace)
 
     GenServer.call(instance_pid, {:register, {:handle, options, stacktrace}})
   end
@@ -29,7 +29,7 @@ defmodule TestServer.HTTP.Instance do
   @spec register(TestServer.instance(), {:plug, atom() | function(), TestServer.stacktrace()}) ::
           {:ok, map()}
   def register({TestServer.HTTP, instance_pid}, {:plug, plug, stacktrace}) do
-    validate_plug!(plug)
+    validate_plug!(plug, stacktrace)
 
     GenServer.call(instance_pid, {:register, {:plug, plug, stacktrace}})
   end
@@ -44,8 +44,10 @@ defmodule TestServer.HTTP.Instance do
         {TestServer.HTTP, instance_pid},
         {:websocket, {:handle, websocket_ref, options, stacktrace}}
       ) do
-    Keyword.has_key?(options, :match) && TestServer.validate_function_option!(options, :match, 2)
-    TestServer.validate_function_option!(options, :to, 2)
+    Keyword.has_key?(options, :match) &&
+      TestServer.validate_function_option!(options, :match, 2, stacktrace)
+
+    TestServer.validate_function_option!(options, :to, 2, stacktrace)
 
     GenServer.call(
       instance_pid,
@@ -55,26 +57,32 @@ defmodule TestServer.HTTP.Instance do
 
   @spec register(
           TestServer.instance(),
-          {:websocket, {:send, TestServer.HTTP.websocket_ref(), keyword()}}
+          {:websocket,
+           {:send, TestServer.HTTP.websocket_ref(), keyword(), TestServer.stacktrace()}}
         ) :: {:ok, pid()} | {:error, :not_found} | {:error, :enotconn} | {:error, :closed}
-  def register({TestServer.HTTP, instance_pid}, {:websocket, {:send, websocket_ref, options}}) do
-    TestServer.validate_function_option!(options, :to, 1)
+  def register(
+        {TestServer.HTTP, instance_pid},
+        {:websocket, {:send, websocket_ref, options, stacktrace}}
+      ) do
+    TestServer.validate_function_option!(options, :to, 1, stacktrace)
 
     GenServer.call(instance_pid, {:register, {:websocket, {:send, websocket_ref, options}}})
   end
 
-  defp validate_plug!(plug) do
+  defp validate_plug!(plug, stacktrace) do
     case plug?(plug) do
       true ->
         :ok
 
       false ->
-        raise ArgumentError,
-              "expected a 1-arity function, a Plug module, or a Plug module tuple, got: #{inspect(plug)}"
+        message =
+          "expected a 1-arity function, a Plug module, or a Plug module tuple, got: #{inspect(plug)}"
+
+        reraise ArgumentError.exception(message), stacktrace
     end
   end
 
-  defp validate_plug!(options, option) do
+  defp validate_plug!(options, option, stacktrace) do
     plug = Keyword.get(options, option)
 
     case plug?(plug) do
@@ -82,8 +90,10 @@ defmodule TestServer.HTTP.Instance do
         :ok
 
       false ->
-        raise ArgumentError,
-              "expected #{inspect(option)} to be a 1-arity function, a Plug module, or a Plug module tuple, got: #{inspect(plug)}"
+        message =
+          "expected #{inspect(option)} to be a 1-arity function, a Plug module, or a Plug module tuple, got: #{inspect(plug)}"
+
+        reraise ArgumentError.exception(message), stacktrace
     end
   end
 
@@ -110,7 +120,11 @@ defmodule TestServer.HTTP.Instance do
           TestServer.instance(),
           {:websocket, {:upgrade, TestServer.HTTP.handler_ref(), pid()}}
         ) ::
-          {:ok, TestServer.HTTP.websocket_ref(), TestServer.HTTP.websocket_state()}
+          {:ok,
+           %{
+             ref: TestServer.HTTP.websocket_ref(),
+             stacktrace: TestServer.stacktrace()
+           }, TestServer.HTTP.websocket_state()}
   def dispatch({TestServer.HTTP, instance_pid}, {:websocket, {:upgrade, handler_ref, socket_pid}}) do
     GenServer.call(instance_pid, {:dispatch, {:websocket, {:upgrade, handler_ref, socket_pid}}})
   end
@@ -163,9 +177,7 @@ defmodule TestServer.HTTP.Instance do
 
   @spec format_handlers([map()]) :: binary()
   def format_handlers(handlers) do
-    handlers
-    |> Enum.with_index()
-    |> Enum.map_join("\n\n", fn {handler, index} ->
+    TestServer.format_entries_list(handlers, fn handler ->
       methods =
         case handler.methods do
           nil ->
@@ -182,10 +194,10 @@ defmodule TestServer.HTTP.Instance do
 
       path = handler.path || "any path"
 
-      """
-      ##{index + 1}: #{methods} at #{path}
-          #{Enum.map_join(handler.stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-      """
+      [
+        "#{methods} at #{path}"
+        | Enum.map(handler.stacktrace, &Exception.format_stacktrace_entry/1)
+      ]
     end)
   end
 
@@ -201,21 +213,17 @@ defmodule TestServer.HTTP.Instance do
 
   @spec format_websocket_handlers([map()]) :: binary()
   def format_websocket_handlers(websocket_handlers) do
-    websocket_handlers
-    |> Enum.with_index()
-    |> Enum.map_join("\n\n", fn {websocket_handle, index} ->
-      """
-      ##{index + 1}: #{inspect(websocket_handle.to)}
-          #{Enum.map_join(websocket_handle.stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-      """
+    TestServer.format_entries_list(websocket_handlers, fn websocket_handle ->
+      Enum.map(websocket_handle.stacktrace, &Exception.format_stacktrace_entry/1)
     end)
   end
 
   @impl true
   def init(options) do
     {protocol_module, options} = Keyword.pop!(options, :protocol_module)
+    {caller_stacktrace, options} = Keyword.pop!(options, :caller_stacktrace)
 
-    case Server.start({protocol_module, self()}, options) do
+    case Server.start({protocol_module, self()}, options, caller_stacktrace) do
       {:ok, options} ->
         {:ok,
          %{
@@ -247,11 +255,14 @@ defmodule TestServer.HTTP.Instance do
     state =
       case options[:websocket] do
         true ->
-          %{
-            state
-            | websockets:
-                state.websockets ++ [%{handler_ref: handler.ref, ref: handler.ref, owner: nil}]
+          websocket = %{
+            ref: handler.ref,
+            handler_ref: handler.ref,
+            stacktrace: stacktrace,
+            owner: nil
           }
+
+          %{state | websockets: state.websockets ++ [websocket]}
 
         _false ->
           state
@@ -324,7 +335,8 @@ defmodule TestServer.HTTP.Instance do
     websocket = %{Enum.at(state.websockets, index) | owner: socket_pid}
     websockets = List.update_at(state.websockets, index, fn _ -> websocket end)
 
-    {:reply, {:ok, websocket.ref, %{}}, %{state | websockets: websockets}}
+    {:reply, {:ok, Map.take(websocket, [:ref, :stacktrace]), %{}},
+     %{state | websockets: websockets}}
   end
 
   def handle_call(
@@ -350,17 +362,17 @@ defmodule TestServer.HTTP.Instance do
 
         {:ok, frame}
       rescue
-        error -> {:error, {error, __STACKTRACE__}}
+        exception -> {:error, {exception, __STACKTRACE__}}
       end
 
     {:reply, result, state}
   end
 
-  defp put_match_function(options) do
+  defp put_match_function(options, stacktrace) do
     [
-      path_match_function(options),
-      method_match_function(options),
-      custom_match_function(options)
+      path_match_function(options, stacktrace),
+      method_match_function(options, stacktrace),
+      custom_match_function(options, stacktrace)
     ]
     |> Enum.reject(&is_nil/1)
     |> case do
@@ -378,7 +390,7 @@ defmodule TestServer.HTTP.Instance do
     end
   end
 
-  defp path_match_function(options) do
+  defp path_match_function(options, stacktrace) do
     case Keyword.fetch(options, :path) do
       :error ->
         nil
@@ -387,11 +399,13 @@ defmodule TestServer.HTTP.Instance do
         compile_path_match_function(path)
 
       {:ok, path} ->
-        raise ArgumentError, "expected :path to be a binary, got: #{inspect(path)}"
+        message = "expected :path to be a binary, got: #{inspect(path)}"
+
+        reraise ArgumentError.exception(message), stacktrace
     end
   end
 
-  defp method_match_function(options) do
+  defp method_match_function(options, stacktrace) do
     case Keyword.fetch(options, :method) do
       :error ->
         nil
@@ -405,12 +419,13 @@ defmodule TestServer.HTTP.Instance do
         &(&1.method in methods)
 
       {:ok, methods} ->
-        raise ArgumentError,
-              "expected :method to be an atom or list, got: #{inspect(methods)}"
+        message = "expected :method to be an atom or list, got: #{inspect(methods)}"
+
+        reraise ArgumentError.exception(message), stacktrace
     end
   end
 
-  defp custom_match_function(options) do
+  defp custom_match_function(options, stacktrace) do
     case Keyword.fetch(options, :match) do
       :error ->
         nil
@@ -419,7 +434,9 @@ defmodule TestServer.HTTP.Instance do
         match_fn
 
       {:ok, match} ->
-        raise ArgumentError, "expected :match to be a 1-arity function, got: #{inspect(match)}"
+        message = "expected :match to be a 1-arity function, got: #{inspect(match)}"
+
+        reraise ArgumentError.exception(message), stacktrace
     end
   end
 
@@ -445,13 +462,21 @@ defmodule TestServer.HTTP.Instance do
   defp run_plugs(conn, state) do
     state.plugs
     |> case do
-      [] -> [%{plug: TestServer.HTTP.Plug.default_plug(), stacktrace: nil}]
-      plugs -> plugs
+      [] ->
+        [
+          %{
+            plug: &TestServer.HTTP.Plug.fetch_query_params/1,
+            stacktrace: TestServer.HTTP.Plug.fetch_query_params_stacktrace()
+          }
+        ]
+
+      plugs ->
+        plugs
     end
     |> Enum.reduce_while(conn, fn %{plug: plug, stacktrace: stacktrace}, conn ->
       case try_run_plug_handler(conn, plug, stacktrace) do
         {:ok, conn} -> {:cont, conn}
-        {:error, error} -> {:halt, {:error, error}}
+        {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
   end
@@ -459,9 +484,9 @@ defmodule TestServer.HTTP.Instance do
   defp try_run_plug_handler(conn, plug, stacktrace) do
     conn
     |> run_plug_handler(plug)
-    |> validate_plug_handler_response!(plug, stacktrace)
+    |> validate_plug_handler_response!(stacktrace)
   rescue
-    error -> {:error, {error, __STACKTRACE__}}
+    exception -> {:error, {exception, __STACKTRACE__}}
   end
 
   defp run_plug_handler(conn, plug) when is_function(plug) do
@@ -477,29 +502,24 @@ defmodule TestServer.HTTP.Instance do
     plug.call(conn, options)
   end
 
-  defp validate_plug_handler_response!(response, plug, stacktrace) do
+  defp validate_plug_handler_response!(response, stacktrace) do
     case response do
       %Plug.Conn{halted: true} ->
-        raise """
-        cannot halt a connection because all requests must be processed
-
-        # #{inspect(plug)}
-            #{Enum.map_join(stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-        """
+        reraise RuntimeError.exception(
+                  "expected %Plug.Conn{halted: false}, got: %Plug.Conn{halted: true}"
+                ),
+                stacktrace
 
       %Plug.Conn{halted: false} = conn ->
         {:ok, conn}
 
       _other ->
-        raise """
-        expected a Plug.Conn struct, got: #{inspect(response)}
-
-        #{Enum.map_join(stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-        """
+        reraise RuntimeError.exception("expected %Plug.Conn{}, got: #{inspect(response)}"),
+                stacktrace
     end
   end
 
-  defp run_handlers({:error, error}, state), do: {{:error, error}, state}
+  defp run_handlers({:error, reason}, state), do: {{:error, reason}, state}
 
   defp run_handlers(conn, state) do
     state.handlers
@@ -511,8 +531,8 @@ defmodule TestServer.HTTP.Instance do
       {:error, :not_found} ->
         {{:error, {:not_found, conn}}, state}
 
-      {:error, {error, stacktrace}} ->
-        {{:error, {error, stacktrace}}, state}
+      {:error, {exception, stacktrace}} ->
+        {{:error, {exception, stacktrace}}, state}
 
       {:ok, index} ->
         %{to: plug, stacktrace: stacktrace} = handler = Enum.at(state.handlers, index)
@@ -542,7 +562,7 @@ defmodule TestServer.HTTP.Instance do
       index -> {:ok, index}
     end
   rescue
-    error -> {:error, {error, __STACKTRACE__}}
+    exception -> {:error, {exception, __STACKTRACE__}}
   end
 
   defp run_websocket_handlers(websocket_ref, frame, websocket_state, state) do
@@ -556,8 +576,8 @@ defmodule TestServer.HTTP.Instance do
       {:error, :not_found} ->
         {{:error, :not_found}, state}
 
-      {:error, {error, stacktrace}} ->
-        {{:error, {error, stacktrace}}, state}
+      {:error, {exception, stacktrace}} ->
+        {{:error, {exception, stacktrace}}, state}
 
       {:ok, index} ->
         %{to: handler, stacktrace: stacktrace} = Enum.at(state.websocket_handlers, index)
@@ -580,7 +600,7 @@ defmodule TestServer.HTTP.Instance do
 
     {:ok, frame}
   rescue
-    error -> {:error, {error, __STACKTRACE__}}
+    exception -> {:error, {exception, __STACKTRACE__}}
   end
 
   defp run_websocket_handler(handler, frame, websocket_state) do
@@ -596,17 +616,16 @@ defmodule TestServer.HTTP.Instance do
         {:ok, state}
 
       _other ->
-        raise """
-        expected callback response to be one of:
+        reraise RuntimeError.exception("""
+                expected valid callback response, got: #{inspect(response)}
 
-          - {:reply, {:text, iodata}, state}
-          - {:reply, {:binary, iodata}, state}
-          - {:ok, state}
+                Expected one of:
 
-        Got: #{inspect(response)}
-
-        #{Enum.map_join(stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-        """
+                  - {:reply, {:text, iodata}, state}
+                  - {:reply, {:binary, iodata}, state}
+                  - {:ok, state}
+                """),
+                stacktrace
     end
   end
 end

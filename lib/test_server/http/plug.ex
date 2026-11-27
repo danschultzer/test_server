@@ -11,7 +11,7 @@ defmodule TestServer.HTTP.Plug do
       {:ok,
        %{state: :unset, private: %{test_server: %{websocket: true, handler_ref: handler_ref}}} =
            conn} ->
-        {:ok, websocket_ref, state} =
+        {:ok, websocket, state} =
           Instance.dispatch(
             instance,
             {:websocket, {:upgrade, handler_ref, http_server.socket_pid(conn)}}
@@ -20,79 +20,84 @@ defmodule TestServer.HTTP.Plug do
         Plug.Conn.upgrade_adapter(
           conn,
           :websocket,
-          {http_server, {instance, websocket_ref, state}, args}
+          {http_server, {instance, websocket, state}, args}
         )
 
       {:ok, conn} ->
         conn
 
       {:error, {:not_found, conn}} ->
+        options = Instance.options(instance)
+        start_stacktrace = Keyword.fetch!(options, :stacktrace)
+        handlers = Enum.split_with(Instance.handlers(instance), &(not &1.suspended))
+
+        params_message =
+          case format_params(conn) do
+            "" -> ""
+            params -> "\n#{params}"
+          end
+
         message =
-          "#{TestServer.format_instance(instance)} received an unexpected #{conn.method} request at #{conn.request_path}"
-          |> append_formatted_params(conn)
-          |> append_formatted_handlers(instance)
+          """
+          expected a handler to match request on #{conn.method} #{conn.request_path}
 
-        send_error_resp(conn, instance, {RuntimeError.exception(message), []})
+          #{format_handlers(handlers)}#{params_message}
+          """
 
-      {:error, {error, stacktrace}} ->
-        send_error_resp(conn, instance, {error, stacktrace})
+        error = {RuntimeError.exception(message), start_stacktrace}
+
+        send_error_resp(conn, instance, error, options)
+
+      {:error, {exception, stacktrace}} ->
+        options = Instance.options(instance)
+
+        send_error_resp(conn, instance, {exception, stacktrace}, options)
     end
   end
 
-  defp append_formatted_params(message, conn) do
-    conn
-    |> Map.take([:query_params, :body_params])
-    |> Enum.filter(fn
-      {_key, %Conn.Unfetched{}} -> false
-      {_key, empty} when empty == %{} -> false
-      {_key, params} when is_map(params) -> true
-    end)
-    |> case do
-      [] -> message <> "."
-      params -> message <> " with params:\n\n#{inspect(Map.new(params), pretty: true)}"
-    end
-  end
-
-  defp append_formatted_handlers(message, instance) do
-    handlers = Enum.split_with(Instance.handlers(instance), &(not &1.suspended))
-
-    """
-    #{message}
-
-    #{format_handlers(handlers)}
-    """
-  end
+  defp format_handlers({[], []}), do: "There are no active handlers."
 
   defp format_handlers({[], suspended_handlers}) do
-    message = "No active handlers."
+    """
+    The following handlers have been processed:
 
-    case suspended_handlers do
-      [] ->
-        message
-
-      suspended_handlers ->
-        """
-        #{message} The following handlers have been processed:
-
-        #{Instance.format_handlers(suspended_handlers)}
-        """
-    end
+    #{Instance.format_handlers(suspended_handlers)}\
+    """
   end
 
   defp format_handlers({active_handlers, _suspended_handlers}) do
     """
-    Active handlers:
+    The following handlers are active:
 
-    #{Instance.format_handlers(active_handlers)}
+    #{Instance.format_handlers(active_handlers)}\
     """
   end
 
-  defp send_error_resp(conn, instance, {exception, stacktrace}) do
-    options = Instance.options(instance)
-    :ok = TestServer.report_error(instance, {exception, stacktrace}, options)
-
-    Conn.send_resp(conn, 500, Exception.format(:error, exception, stacktrace))
+  defp format_params(conn) do
+    Enum.map_join(
+      [
+        {"Query params", conn.query_params},
+        {"Body params", conn.body_params}
+      ],
+      fn {name, params} ->
+        case params do
+          nil -> ""
+          %Conn.Unfetched{} -> ""
+          %{} = params when map_size(params) == 0 -> ""
+          %{} = params -> "\n#{name}: #{inspect(params)}"
+        end
+      end
+    )
   end
 
-  def default_plug, do: &Conn.fetch_query_params/1
+  defp send_error_resp(conn, instance, error, options) do
+    message = TestServer.report_error(instance, error, options)
+
+    Conn.send_resp(conn, 500, message)
+  end
+
+  @location [file: __ENV__.file, line: __ENV__.line + 1]
+  def fetch_query_params(conn), do: Plug.Conn.fetch_query_params(conn)
+
+  def fetch_query_params_stacktrace, do: [{__MODULE__, :fetch_query_params, 1, @location}]
 end

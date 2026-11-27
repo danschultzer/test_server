@@ -56,9 +56,14 @@ defmodule TestServer.SSH do
   """
   @spec start!(keyword()) :: TestServer.instance()
   def start!(options \\ []) do
+    caller_stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+
     case start(options) do
-      {:ok, instance} -> instance
-      {:error, reason} -> TestServer.raise_start_failure!(__MODULE__, options, reason)
+      {:ok, instance} ->
+        instance
+
+      {:error, reason} ->
+        TestServer.raise_start_failure!(__MODULE__, options, reason, caller_stacktrace)
     end
   end
 
@@ -154,45 +159,54 @@ defmodule TestServer.SSH do
   """
   @spec start(keyword()) :: {:ok, TestServer.instance()} | {:error, term()}
   def start(options \\ []) do
-    Keyword.validate!(options, [
-      :port,
-      :ip,
-      :host_keys,
-      :auth_keys,
-      :user_passwords,
-      :no_auth_needed,
-      :ipfamily,
-      :subsystems,
-      :daemon,
-      :log
-    ])
+    stacktrace = TestServer.capture_stacktrace()
+    caller_stacktrace = TestServer.filter_protocol_stacktrace(stacktrace, __MODULE__)
 
-    TestServer.start_instance(__MODULE__, options, &verify_instance!/1)
-  end
+    TestServer.validate_options!(
+      options,
+      [
+        :port,
+        :ip,
+        :ipfamily,
+        :host_keys,
+        :auth_keys,
+        :user_passwords,
+        :no_auth_needed,
+        :subsystems,
+        :daemon,
+        :log
+      ],
+      caller_stacktrace
+    )
 
-  defp verify_instance!(instance) do
-    verify_handlers!(instance)
-    verify_channels!(instance)
-  end
+    case TestServer.start_instance(__MODULE__, stacktrace, options, &verify_instance!/1) do
+      {:ok, instance} ->
+        {:ok, instance}
 
-  defp verify_channels!(instance) do
-    instance
-    |> Instance.channels()
-    |> Enum.filter(&is_nil(&1.channel_id))
-    |> case do
-      [] ->
-        :ok
+      # OTP 27 returns `{:cannot_start_daemon, :exit, reason}` shape
+      # Can be removed when OTP 27 support is dropped
+      {:error, {:cannot_start_daemon, :exit, reason}} ->
+        {:error, reason}
 
-      unused_channels ->
-        raise """
-        expected all channels on #{TestServer.format_instance(instance)} to be used, but some were not:
+      # OTP 27 returns `{{:shutdown, _}, _child_spec}` shape
+      # Can be removed when OTP 27 support is dropped
+      {:error,
+       {{:shutdown, {:failed_to_start_child, {:ssh_acceptor_sup, _address}, reason}}, _child_spec}} ->
+        {:error, reason}
 
-        #{Instance.format_channels(unused_channels)}
-        """
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
-  defp verify_handlers!(instance) do
+  defp verify_instance!(instance) do
+    start_stacktrace = instance |> Instance.options() |> Keyword.fetch!(:stacktrace)
+
+    verify_handlers!(instance, start_stacktrace)
+    verify_channels!(instance, start_stacktrace)
+  end
+
+  defp verify_handlers!(instance, start_stacktrace) do
     instance
     |> Instance.handlers()
     |> Enum.reject(& &1.suspended)
@@ -201,11 +215,32 @@ defmodule TestServer.SSH do
         :ok
 
       active_handlers ->
-        raise """
-        expected #{TestServer.format_instance(instance)} to receive a message for these handlers before the test ended:
+        reraise RuntimeError.exception("""
+                expected to receive a message before the test ended
 
-        #{Instance.format_handlers(active_handlers)}
-        """
+                The following handlers are active:
+
+                #{Instance.format_handlers(active_handlers)}
+                """),
+                start_stacktrace
+    end
+  end
+
+  defp verify_channels!(instance, start_stacktrace) do
+    instance
+    |> Instance.channels()
+    |> Enum.filter(&is_nil(&1.channel_id))
+    |> case do
+      [] ->
+        :ok
+
+      unused_channels ->
+        reraise RuntimeError.exception("""
+                expected all channels to be used before the test ended
+
+                #{Instance.format_channels(unused_channels)}
+                """),
+                start_stacktrace
     end
   end
 
@@ -225,7 +260,12 @@ defmodule TestServer.SSH do
       assert reason in [:econnrefused, :econnreset]
   """
   @spec stop() :: :ok
-  def stop, do: stop(TestServer.fetch_protocol_instance!(__MODULE__))
+  def stop do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.fetch_protocol_instance!(__MODULE__, {:stop, 1}, stacktrace)
+
+    stop(instance)
+  end
 
   @doc """
   Shuts down a test server SSH instance.
@@ -234,11 +274,12 @@ defmodule TestServer.SSH do
   """
   @spec stop(TestServer.instance()) :: :ok
   def stop({__MODULE__, _instance_pid} = instance) do
-    :ok = TestServer.assert_instance_alive!(instance)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
     daemon_pid = instance |> Instance.options() |> Keyword.fetch!(:daemon)
     monitor = Process.monitor(daemon_pid)
 
-    TestServer.stop_instance(instance)
+    TestServer.stop_instance(instance, stacktrace)
 
     receive do
       {:DOWN, ^monitor, :process, ^daemon_pid, _reason} -> :ok
@@ -268,8 +309,12 @@ defmodule TestServer.SSH do
       assert TestServer.SSH.address(host: "example.test") == {"example.test", 2222}
   """
   @spec address(keyword() | TestServer.instance()) :: {binary(), TestServer.port_number()}
-  def address(options) when is_list(options),
-    do: address(TestServer.fetch_protocol_instance!(__MODULE__), options)
+  def address(options) when is_list(options) do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.fetch_protocol_instance!(__MODULE__, {:address, 2}, stacktrace)
+
+    address(instance, options)
+  end
 
   def address({__MODULE__, _instance_pid} = instance), do: address(instance, [])
 
@@ -280,8 +325,9 @@ defmodule TestServer.SSH do
   """
   @spec address(TestServer.instance(), keyword()) :: {binary(), TestServer.port_number()}
   def address({__MODULE__, _instance_pid} = instance, options) when is_list(options) do
-    Keyword.validate!(options, [:host])
-    TestServer.assert_instance_alive!(instance)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    options = TestServer.validate_options!(options, [:host], stacktrace)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
 
     options =
       instance
@@ -290,9 +336,55 @@ defmodule TestServer.SSH do
       |> Keyword.merge(options)
 
     port = Keyword.fetch!(options, :port)
-    host = TestServer.add_host(options)
+    host = TestServer.add_host(options, stacktrace)
 
     {host, port}
+  end
+
+  @doc """
+  Fetches the host keys for the current test server.
+
+  ## Examples
+
+      _instance = TestServer.SSH.start!()
+      [host_key | _] = TestServer.SSH.host_keys()
+
+      assert {:ok, _conn} =
+        SSHClient.connect(
+          TestServer.SSH.address(),
+          silently_accept_hosts: fn _peer, fingerprint ->
+            fingerprint == host_key.fingerprint
+          end)
+  """
+  @spec host_keys() :: [host_key()]
+  def host_keys do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.fetch_protocol_instance!(__MODULE__, {:host_keys, 1}, stacktrace)
+
+    host_keys(instance)
+  end
+
+  @doc """
+  Fetches the generated host keys for a test server instance.
+
+  See `host_keys/0` for more.
+  """
+  @spec host_keys(TestServer.instance()) :: [host_key()]
+  def host_keys({__MODULE__, _instance_pid} = instance) do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
+    options = Instance.options(instance)
+
+    case Keyword.fetch!(options, :host_keys) do
+      host_keys when is_list(host_keys) ->
+        host_keys
+
+      :function ->
+        message =
+          "expected #{TestServer.format_instance(instance)} to have host keys, but it was started with `:host_keys` option containing a function"
+
+        reraise RuntimeError.exception(message), stacktrace
+    end
   end
 
   @doc "Equivalent to `channel/1` with empty options."
@@ -327,7 +419,8 @@ defmodule TestServer.SSH do
   """
   @spec channel(keyword()) :: channel()
   def channel(options) when is_list(options) do
-    instance = TestServer.autostart_instance(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.get_or_start_current_instance(__MODULE__, {:channel, 2}, stacktrace)
 
     channel(instance, options)
   end
@@ -342,10 +435,9 @@ defmodule TestServer.SSH do
   """
   @spec channel(TestServer.instance(), keyword()) :: channel()
   def channel({__MODULE__, _instance_pid} = instance, options) when is_list(options) do
-    Keyword.validate!(options, [:messages])
-    TestServer.assert_instance_alive!(instance)
-
-    [_first_module_entry | stacktrace] = TestServer.pruned_stacktrace(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    options = TestServer.validate_options!(options, [:messages], stacktrace)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
     options = Keyword.put_new(options, :messages, [:exec, :data])
 
     {:ok, channel} = Instance.register(instance, {:channel, options, stacktrace})
@@ -417,7 +509,8 @@ defmodule TestServer.SSH do
   """
   @spec handle(keyword()) :: :ok
   def handle(options) when is_list(options) do
-    instance = TestServer.autostart_instance(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.get_or_start_current_instance(__MODULE__, {:handle, 2}, stacktrace)
 
     channel =
       case Instance.channels(instance) do
@@ -427,8 +520,19 @@ defmodule TestServer.SSH do
         [] ->
           channel(instance, [])
 
-        _multiple_channels ->
-          raise "expected exactly one channel to be available, but got multiple channels; pass the channel to TestServer.SSH.handle/2"
+        channels ->
+          message =
+            """
+            expected exactly one channel to be registered, got #{length(channels)}
+
+            Pass the channel to TestServer.SSH.handle/2 when registering multiple channels.
+
+            The following channels are registered:
+
+            #{Instance.format_channels(channels)}
+            """
+
+          reraise RuntimeError.exception(message), stacktrace
       end
 
     handle(channel, options)
@@ -445,15 +549,14 @@ defmodule TestServer.SSH do
   @spec handle(channel(), keyword()) :: :ok
   def handle({{__MODULE__, _instance_pid} = instance, channel_ref} = _channel, options)
       when is_list(options) do
-    Keyword.validate!(options, [:match, :to])
-    TestServer.assert_instance_alive!(instance)
-
-    [_first_module_entry | stacktrace] = TestServer.pruned_stacktrace(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    options = TestServer.validate_options!(options, [:match, :to], stacktrace)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
     options = Keyword.put_new(options, :to, &default_handler/2)
 
     case Instance.register(instance, {:handle, channel_ref, options, stacktrace}) do
       {:ok, _handler} -> :ok
-      {:error, :not_found} -> raise_channel_not_found!(instance, channel_ref)
+      {:error, :not_found} -> raise_channel_not_found!(instance, channel_ref, stacktrace)
     end
   end
 
@@ -466,45 +569,10 @@ defmodule TestServer.SSH do
   defp default_handler(_message, state),
     do: {:ok, state}
 
-  defp raise_channel_not_found!(instance, channel_ref) do
-    raise "expected #{TestServer.format_instance(instance)} to have a channel registered under #{inspect(channel_ref)}"
-  end
+  defp raise_channel_not_found!(instance, channel_ref, stacktrace) do
+    message =
+      "expected #{TestServer.format_instance(instance)} to have a channel registered under #{inspect(channel_ref)}"
 
-  @doc """
-  Fetches the host keys for the current test server.
-
-  ## Examples
-
-      _instance = TestServer.SSH.start!()
-      [host_key | _] = TestServer.SSH.host_keys()
-
-      assert {:ok, _conn} =
-        SSHClient.connect(
-          TestServer.SSH.address(),
-          silently_accept_hosts: fn _peer, fingerprint ->
-            fingerprint == host_key.fingerprint
-          end)
-  """
-  @spec host_keys() :: [host_key()]
-  def host_keys, do: host_keys(TestServer.fetch_protocol_instance!(__MODULE__))
-
-  @doc """
-  Fetches the generated host keys for a test server instance.
-
-  See `host_keys/0` for more.
-  """
-  @spec host_keys(TestServer.instance()) :: [host_key()]
-  def host_keys({__MODULE__, _instance_pid} = instance) do
-    TestServer.assert_instance_alive!(instance)
-
-    options = Instance.options(instance)
-
-    case is_list(options[:host_keys]) do
-      true ->
-        options[:host_keys]
-
-      false ->
-        raise "expected #{TestServer.format_instance(instance)} not to be running with [host_keys: ...] option"
-    end
+    reraise RuntimeError.exception(message), stacktrace
   end
 end

@@ -241,13 +241,6 @@ test ":gen_smtp_client.send_blocking/2", %{test_pid: test_pid} do
 
   {host, port} = TestServer.TCP.address()
 
-  # Send greeting as soon as the socket is established
-  Task.start(fn ->
-    TestServer.TCP.send(connection,
-      to: fn state -> {:reply, "220 localhost ESMTP\r\n", state} end
-    )
-  end)
-
   options = [
     relay: String.to_charlist(host),
     port: port,
@@ -263,13 +256,23 @@ test ":gen_smtp_client.send_blocking/2", %{test_pid: test_pid} do
     no_mx_lookups: true
   ]
 
+  # The client waits for a greeting before sending its first command.
+  greeting_task =
+    Task.async(fn ->
+      TestServer.TCP.send(connection,
+        to: fn state -> {:reply, "220 localhost ESMTP\r\n", state} end
+      )
+    end)
+
   assert :gen_smtp_client.send_blocking(
             {~c"from@example.com", [~c"to@example.com"], message},
             options
           ) == "OK\r\n"
 
-  # :gen_smtp_client doesn't wait for the QUIT response so we want to ensure we received
-  # the QUIT command before ending the test
+  assert Task.await(greeting_task) == :ok
+
+  # :gen_smtp_client doesn't wait for the QUIT response so we want to ensure
+  # we received the QUIT command before ending the test
   assert_receive :smtp_quit
 end
 ```

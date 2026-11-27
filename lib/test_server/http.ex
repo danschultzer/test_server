@@ -44,9 +44,14 @@ defmodule TestServer.HTTP do
   """
   @spec start!(keyword()) :: TestServer.instance()
   def start!(options \\ []) do
+    caller_stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+
     case start(options) do
-      {:ok, instance} -> instance
-      {:error, reason} -> TestServer.raise_start_failure!(__MODULE__, options, reason)
+      {:ok, instance} ->
+        instance
+
+      {:error, reason} ->
+        TestServer.raise_start_failure!(__MODULE__, options, reason, caller_stacktrace)
     end
   end
 
@@ -57,6 +62,8 @@ defmodule TestServer.HTTP do
   returned if the server cannot be started. Invalid options will raise.
 
   ## Options
+
+    * `:scheme`           - an atom for the http scheme. Defaults to `:http`;
 
     * `:port`        - integer of port number. Defaults to `0` which selects a
       random port;
@@ -69,19 +76,17 @@ defmodule TestServer.HTTP do
        IP address type in `:http_server` option takes precedence.  Defaults to
        `:inet6` if `:ip` is IPv6 format, otherwise `:inet`;
 
-    * `:scheme`           - an atom for the http scheme. Defaults to `:http`;
+    * `:tls`         - options for TLS configuration passed directly to the
+      webserver. When `scheme: :https` defaults to
+      `[key: key, cert: cert, cacerts: cacerts]` when neither `:key` nor
+      `:keyfile` is set in `:tls`. The generated CA certificates can be fetched
+      from `cacerts/0`;
 
     * `:http_server` - HTTP server configuration. Defaults to
       `{TestServer.HTTP.Server.Bandit, []}`,
       `{TestServer.HTTP.Server.Plug.Cowboy, []}`, or
       `{TestServer.HTTP.Server.Httpd, []}` depending on which web server is
       available in the project dependencies;
-
-    * `:tls`         - options for TLS configuration passed directly to the
-      webserver. When `scheme: :https` defaults to
-      `[key: key, cert: cert, cacerts: cacerts]` when neither `:key` nor
-      `:keyfile` is set in `:tls`. The generated CA certificates can be fetched
-      from `cacerts/0`;
 
     * `:log`         - The log level for the instance when errors occur.
       Defaults to `:warning`, can be set to false to disable it.;
@@ -114,25 +119,34 @@ defmodule TestServer.HTTP do
   """
   @spec start(keyword()) :: {:ok, TestServer.instance()} | {:error, term()}
   def start(options \\ []) do
-    Keyword.validate!(options, [
-      :port,
-      :ip,
-      :scheme,
-      :http_server,
-      :tls,
-      :ipfamily,
-      :log
-    ])
+    stacktrace = TestServer.capture_stacktrace()
+    caller_stacktrace = TestServer.filter_protocol_stacktrace(stacktrace, __MODULE__)
 
-    TestServer.start_instance(__MODULE__, options, &verify_instance!/1)
+    TestServer.validate_options!(
+      options,
+      [
+        :scheme,
+        :port,
+        :ip,
+        :ipfamily,
+        :http_server,
+        :tls,
+        :log
+      ],
+      caller_stacktrace
+    )
+
+    TestServer.start_instance(__MODULE__, stacktrace, options, &verify_instance!/1)
   end
 
   defp verify_instance!(instance) do
-    verify_handlers!(instance)
-    verify_websocket_handlers!(instance)
+    start_stacktrace = instance |> Instance.options() |> Keyword.fetch!(:stacktrace)
+
+    verify_handlers!(instance, start_stacktrace)
+    verify_websocket_handlers!(instance, start_stacktrace)
   end
 
-  defp verify_handlers!(instance) do
+  defp verify_handlers!(instance, start_stacktrace) do
     instance
     |> Instance.handlers()
     |> Enum.reject(& &1.suspended)
@@ -141,15 +155,18 @@ defmodule TestServer.HTTP do
         :ok
 
       active_handlers ->
-        raise """
-        expected #{TestServer.format_instance(instance)} to receive a request for these handlers before the test ended:
+        reraise RuntimeError.exception("""
+                expected to receive a request before the test ended
 
-        #{Instance.format_handlers(active_handlers)}
-        """
+                The following handlers are active:
+
+                #{Instance.format_handlers(active_handlers)}
+                """),
+                start_stacktrace
     end
   end
 
-  defp verify_websocket_handlers!(instance) do
+  defp verify_websocket_handlers!(instance, start_stacktrace) do
     instance
     |> Instance.websocket_handlers()
     |> Enum.reject(& &1.suspended)
@@ -158,11 +175,14 @@ defmodule TestServer.HTTP do
         :ok
 
       active_websocket_handlers ->
-        raise """
-        expected #{TestServer.format_instance(instance)} to receive a frame for these websocket handlers before the test ended:
+        reraise RuntimeError.exception("""
+                expected to receive a frame before the test ended
 
-        #{Instance.format_websocket_handlers(active_websocket_handlers)}
-        """
+                The following websocket handlers are active:
+
+                #{Instance.format_websocket_handlers(active_websocket_handlers)}
+                """),
+                start_stacktrace
     end
   end
 
@@ -181,7 +201,12 @@ defmodule TestServer.HTTP do
       assert {:error, %Req.TransportError{}} = Req.get(url, retry: false)
   """
   @spec stop() :: :ok
-  def stop, do: stop(TestServer.fetch_protocol_instance!(__MODULE__))
+  def stop do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.fetch_protocol_instance!(__MODULE__, {:stop, 1}, stacktrace)
+
+    stop(instance)
+  end
 
   @doc """
   Shuts down a test server instance.
@@ -190,11 +215,12 @@ defmodule TestServer.HTTP do
   """
   @spec stop(TestServer.instance()) :: :ok
   def stop({__MODULE__, _instance_pid} = instance) do
-    :ok = TestServer.assert_instance_alive!(instance)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    _ = TestServer.assert_instance_alive!(instance, stacktrace)
     server_pid = instance |> Instance.options() |> Keyword.fetch!(:server)
     monitor = Process.monitor(server_pid)
 
-    TestServer.stop_instance(instance)
+    TestServer.stop_instance(instance, stacktrace)
 
     receive do
       {:DOWN, ^monitor, :process, ^server_pid, _reason} -> :ok
@@ -231,8 +257,12 @@ defmodule TestServer.HTTP do
 
   @doc "Equivalent to `url/3` with current instance, empty path, or empty options."
   @spec url(uri_path :: binary(), keyword()) :: binary()
-  def url(path, options) when is_binary(path) and is_list(options),
-    do: url(TestServer.fetch_protocol_instance!(__MODULE__), path, options)
+  def url(path, options) when is_binary(path) and is_list(options) do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.fetch_protocol_instance!(__MODULE__, {:url, 2}, stacktrace)
+
+    url(instance, path, options)
+  end
 
   @spec url(TestServer.instance(), uri_path :: binary()) :: binary()
   def url({__MODULE__, _instance_pid} = instance, path) when is_binary(path),
@@ -250,8 +280,9 @@ defmodule TestServer.HTTP do
   @spec url(TestServer.instance(), uri_path :: binary(), keyword()) :: binary()
   def url({__MODULE__, _instance_pid} = instance, path, options)
       when is_binary(path) and is_list(options) do
-    Keyword.validate!(options, [:host])
-    TestServer.assert_instance_alive!(instance)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    options = TestServer.validate_options!(options, [:host], stacktrace)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
 
     options =
       instance
@@ -261,9 +292,97 @@ defmodule TestServer.HTTP do
 
     {scheme, options} = Keyword.pop(options, :scheme)
     port = Keyword.fetch!(options, :port)
-    host = TestServer.add_host(options)
+    host = TestServer.add_host(options, stacktrace)
 
     "#{scheme}://#{host}:#{port}#{path}"
+  end
+
+  @doc """
+  Fetches the generated CA certificates for the current test server.
+
+  ## Examples
+
+      TestServer.HTTP.start!(scheme: :https)
+      TestServer.HTTP.handle()
+
+      cacerts = TestServer.HTTP.cacerts()
+      req_options = [connect_options: [transport_opts: [cacerts: cacerts]]]
+
+      assert {:ok, %Req.Response{status: 200, body: "HTTP/1.1"}} =
+              Req.get(TestServer.HTTP.url(), req_options)
+  """
+  @spec cacerts() :: TestServer.cacerts()
+  def cacerts do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.fetch_protocol_instance!(__MODULE__, {:cacerts, 1}, stacktrace)
+
+    cacerts(instance)
+  end
+
+  @doc """
+  Fetches the generated CA certificates for a test server instance.
+
+  See `cacerts/0` for more.
+  """
+  @spec cacerts(TestServer.instance()) :: TestServer.cacerts()
+  def cacerts({__MODULE__, _instance_pid} = instance) do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
+    options = Instance.options(instance)
+
+    cond do
+      options[:scheme] != :https ->
+        message =
+          "expected #{TestServer.format_instance(instance)} to be running with [scheme: :https] option"
+
+        reraise RuntimeError.exception(message), stacktrace
+
+      not Keyword.has_key?(options, :cacerts) ->
+        message =
+          "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with `[tls: ...]` options containing custom TLS key"
+
+        reraise RuntimeError.exception(message), stacktrace
+
+      true ->
+        Keyword.fetch!(options, :cacerts)
+    end
+  end
+
+  @doc """
+  Adds a plug to the current test server.
+
+  This `t:plug/0` will be called for all requests before a handler is matched.
+
+  ## Examples
+
+      TestServer.HTTP.plug(MyPlug)
+
+      TestServer.HTTP.plug(fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn, [])
+
+        %{conn | body_params: Jason.decode!(body)}
+      end)
+  """
+  @spec plug(plug_module() | plug_fun()) :: :ok
+  def plug(plug) do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.get_or_start_current_instance(__MODULE__, {:plug, 2}, stacktrace)
+
+    plug(instance, plug)
+  end
+
+  @doc """
+  Adds a plug to a test server instance.
+
+  See `plug/1` for more.
+  """
+  @spec plug(TestServer.instance(), plug_module() | plug_fun()) :: :ok
+  def plug({__MODULE__, _instance_pid} = instance, plug) do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
+    {:ok, _plug} = Instance.register(instance, {:plug, plug, stacktrace})
+
+    :ok
   end
 
   @doc "Equivalent to `handle/1` with empty options."
@@ -312,7 +431,8 @@ defmodule TestServer.HTTP do
   """
   @spec handle(keyword()) :: :ok
   def handle(options) when is_list(options) do
-    instance = TestServer.autostart_instance(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.get_or_start_current_instance(__MODULE__, {:handle, 2}, stacktrace)
 
     handle(instance, options)
   end
@@ -334,9 +454,9 @@ defmodule TestServer.HTTP do
 
   @spec handle(TestServer.instance(), keyword()) :: :ok
   def handle({__MODULE__, _instance_pid} = instance, options) when is_list(options) do
-    Keyword.validate!(options, [:path, :method, :match, :to])
-
-    {:ok, _handler} = register_handler(instance, options)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    options = TestServer.validate_options!(options, [:path, :method, :match, :to], stacktrace)
+    {:ok, _handler} = register_handler(instance, options, stacktrace)
 
     :ok
   end
@@ -353,10 +473,8 @@ defmodule TestServer.HTTP do
     handle(instance, Keyword.put(options, :path, path))
   end
 
-  defp register_handler(instance, options) do
-    TestServer.assert_instance_alive!(instance)
-
-    [_first_module_entry | stacktrace] = TestServer.pruned_stacktrace(__MODULE__)
+  defp register_handler(instance, options, stacktrace) do
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
     options = Keyword.put_new(options, :to, &default_handler/1)
 
     Instance.register(instance, {:handle, options, stacktrace})
@@ -364,83 +482,6 @@ defmodule TestServer.HTTP do
 
   defp default_handler(conn) do
     Conn.resp(conn, 200, to_string(Conn.get_http_protocol(conn)))
-  end
-
-  @doc """
-  Adds a plug to the current test server.
-
-  This `t:plug/0` will be called for all requests before a handler is matched.
-
-  ## Examples
-
-      TestServer.HTTP.plug(MyPlug)
-
-      TestServer.HTTP.plug(fn conn ->
-        {:ok, body, conn} = Plug.Conn.read_body(conn, [])
-
-        %{conn | body_params: Jason.decode!(body)}
-      end)
-  """
-  @spec plug(plug_module() | plug_fun()) :: :ok
-  def plug(plug) do
-    instance = TestServer.autostart_instance(__MODULE__)
-
-    plug(instance, plug)
-  end
-
-  @doc """
-  Adds a plug to a test server instance.
-
-  See `plug/1` for more.
-  """
-  @spec plug(TestServer.instance(), plug_module() | plug_fun()) :: :ok
-  def plug({__MODULE__, _instance_pid} = instance, plug) do
-    TestServer.assert_instance_alive!(instance)
-
-    [_first_module_entry | stacktrace] = TestServer.pruned_stacktrace(__MODULE__)
-    {:ok, _plug} = Instance.register(instance, {:plug, plug, stacktrace})
-
-    :ok
-  end
-
-  @doc """
-  Fetches the generated CA certificates for the current test server.
-
-  ## Examples
-
-      TestServer.HTTP.start!(scheme: :https)
-      TestServer.HTTP.handle()
-
-      cacerts = TestServer.HTTP.cacerts()
-      req_options = [connect_options: [transport_opts: [cacerts: cacerts]]]
-
-      assert {:ok, %Req.Response{status: 200, body: "HTTP/1.1"}} =
-              Req.get(TestServer.HTTP.url(), req_options)
-  """
-  @spec cacerts() :: TestServer.cacerts()
-  def cacerts, do: cacerts(TestServer.fetch_protocol_instance!(__MODULE__))
-
-  @doc """
-  Fetches the generated CA certificates for a test server instance.
-
-  See `cacerts/0` for more.
-  """
-  @spec cacerts(TestServer.instance()) :: TestServer.cacerts()
-  def cacerts({__MODULE__, _instance_pid} = instance) do
-    TestServer.assert_instance_alive!(instance)
-
-    options = Instance.options(instance)
-
-    cond do
-      options[:scheme] != :https ->
-        raise "expected #{TestServer.format_instance(instance)} to be running with [scheme: :https] option"
-
-      not Keyword.has_key?(options, :cacerts) ->
-        raise "expected #{TestServer.format_instance(instance)} not to be running with [tls: [cacerts: ...]] option"
-
-      true ->
-        Keyword.fetch!(options, :cacerts)
-    end
   end
 
   @doc "Equivalent to `websocket/1` with empty options."
@@ -487,7 +528,8 @@ defmodule TestServer.HTTP do
   """
   @spec websocket(keyword()) :: websocket()
   def websocket(options) when is_list(options) do
-    instance = TestServer.autostart_instance(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.get_or_start_current_instance(__MODULE__, {:websocket, 2}, stacktrace)
 
     websocket(instance, options)
   end
@@ -509,14 +551,15 @@ defmodule TestServer.HTTP do
 
   @spec websocket(TestServer.instance(), keyword()) :: websocket()
   def websocket({__MODULE__, _instance_pid} = instance, options) when is_list(options) do
-    Keyword.validate!(options, [:path, :method, :match, :to])
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
 
     options =
       options
+      |> TestServer.validate_options!([:path, :method, :match, :to], stacktrace)
       |> Keyword.put(:websocket, true)
       |> Keyword.put_new(:to, & &1)
 
-    {:ok, %{ref: ref}} = register_handler(instance, options)
+    {:ok, %{ref: ref}} = register_handler(instance, options, stacktrace)
 
     {instance, ref}
   end
@@ -577,15 +620,14 @@ defmodule TestServer.HTTP do
         options
       )
       when is_list(options) do
-    Keyword.validate!(options, [:match, :to])
-    TestServer.assert_instance_alive!(instance)
-
-    [_first_module_entry | stacktrace] = TestServer.pruned_stacktrace(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    options = TestServer.validate_options!(options, [:match, :to], stacktrace)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
     options = Keyword.put_new(options, :to, &default_websocket_handler/2)
 
     case Instance.register(instance, {:websocket, {:handle, websocket_ref, options, stacktrace}}) do
       {:ok, _handler} -> :ok
-      {:error, :not_found} -> raise_websocket_not_found!(instance, websocket_ref)
+      {:error, :not_found} -> raise_websocket_not_found!(instance, websocket_ref, stacktrace)
     end
   end
 
@@ -596,8 +638,11 @@ defmodule TestServer.HTTP do
   @spec websocket_send(websocket()) :: :ok
   def websocket_send(websocket), do: websocket_send(websocket, [])
 
-  defp raise_websocket_not_found!(instance, websocket_ref) do
-    raise "expected #{TestServer.format_instance(instance)} to have a websocket registered under #{inspect(websocket_ref)}"
+  defp raise_websocket_not_found!(instance, websocket_ref, stacktrace) do
+    messsage =
+      "expected #{TestServer.format_instance(instance)} to have a websocket registered under #{inspect(websocket_ref)}"
+
+    reraise RuntimeError.exception(messsage), stacktrace
   end
 
   @doc """
@@ -624,32 +669,34 @@ defmodule TestServer.HTTP do
         options
       )
       when is_list(options) do
-    Keyword.validate!(options, [:to])
-    TestServer.assert_instance_alive!(instance)
-
-    [_first_module_entry | stacktrace] = TestServer.pruned_stacktrace(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    options = TestServer.validate_options!(options, [:to], stacktrace)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
     options = Keyword.put_new(options, :to, &default_websocket_send/1)
 
-    case Instance.register(instance, {:websocket, {:send, websocket_ref, options}}) do
+    case Instance.register(instance, {:websocket, {:send, websocket_ref, options, stacktrace}}) do
       {:ok, owner_pid} ->
         Kernel.send(owner_pid, {:send, {options, stacktrace}})
 
         :ok
 
       {:error, :not_found} ->
-        raise_websocket_not_found!(instance, websocket_ref)
+        raise_websocket_not_found!(instance, websocket_ref, stacktrace)
 
       {:error, :enotconn} ->
-        raise_send_error!(instance, "no client has connected to it")
+        raise_send_error!(instance, "no client has connected to it", stacktrace)
 
       {:error, :closed} ->
-        raise_send_error!(instance, "the client has disconnected")
+        raise_send_error!(instance, "the client has disconnected", stacktrace)
     end
   end
 
   defp default_websocket_send(state), do: {:reply, {:text, "ping"}, state}
 
-  defp raise_send_error!(instance, reason) do
-    raise "cannot send to websocket on #{TestServer.format_instance(instance)} because #{reason}"
+  defp raise_send_error!(instance, reason, stacktrace) do
+    reraise RuntimeError.exception(
+              "cannot send to websocket on #{TestServer.format_instance(instance)} because #{reason}"
+            ),
+            stacktrace
   end
 end

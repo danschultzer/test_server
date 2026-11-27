@@ -1,7 +1,14 @@
 defmodule TestServer.Integration.UDP.TFTPTest do
   use ExUnit.Case, async: true
 
-  test ":tftp.read_file/3" do
+  # Remove when Elixir 1.18 is required
+  if Version.match?(System.version(), "< 1.18.0") do
+    setup do
+      {:ok, test_pid: self()}
+    end
+  end
+
+  test ":tftp.read_file/3", %{test_pid: test_pid} do
     file_content = String.duplicate("a", 513)
 
     TestServer.UDP.handle(
@@ -43,9 +50,21 @@ defmodule TestServer.Integration.UDP.TFTPTest do
       end
     )
 
+    TestServer.UDP.handle(
+      to: fn data, state ->
+        assert data == <<4::16, 2::16>>
+
+        send(test_pid, :final_ack)
+
+        {:ok, state}
+      end
+    )
+
     {host, port} = TestServer.UDP.address()
     options = [host: String.to_charlist(host), port: port] ++ [{~c"timeout", ~c"1"}]
 
     assert :tftp.read_file(~c"example.txt", :binary, options) == {:ok, file_content}
+
+    assert_receive :final_ack, 1_000
   end
 end

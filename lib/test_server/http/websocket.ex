@@ -3,95 +3,75 @@ defmodule TestServer.HTTP.WebSocket do
 
   alias TestServer.HTTP.Instance
 
-  def handle_frame(frame, {instance, websocket_ref, state}) do
-    case Instance.dispatch(instance, {:websocket, {:handle, websocket_ref, frame, state}}) do
+  def handle_frame(frame, {instance, websocket, state}) do
+    case Instance.dispatch(instance, {:websocket, {:handle, websocket.ref, frame, state}}) do
       {:ok, result} ->
-        handle_reply(result, instance, websocket_ref)
+        handle_reply(result, instance, websocket)
 
       {:error, :not_found} ->
+        websocket_handlers =
+          Instance.websocket_handlers(instance)
+          |> Enum.filter(&(&1.websocket_ref == websocket.ref))
+          |> Enum.split_with(&(not &1.suspended))
+
         message =
-          "#{TestServer.format_instance(instance)} received an unexpected WebSocket frame"
-          |> append_formatted_frame(frame)
-          |> append_formatted_websocket_handlers(instance, websocket_ref)
+          """
+          expected a websocket handler to match frame: #{format_frame(frame)}
 
-        handle_error_reply(
-          {instance, websocket_ref, state},
-          {RuntimeError.exception(message), []}
-        )
+          #{format_handlers(websocket_handlers)}
+          """
 
-      {:error, {error, stacktrace}} ->
-        handle_error_reply({instance, websocket_ref, state}, {error, stacktrace})
+        error = {RuntimeError.exception(message), websocket.stacktrace}
+
+        handle_error_reply({instance, websocket.ref, state}, error)
+
+      {:error, {exception, stacktrace}} ->
+        handle_error_reply({instance, websocket.ref, state}, {exception, stacktrace})
     end
   end
 
-  defp handle_error_reply({instance, _websocket_ref, state}, {exception, stacktrace}) do
-    options = Instance.options(instance)
-    :ok = TestServer.report_error(instance, {exception, stacktrace}, options)
+  defp handle_error_reply({instance, _websocket, state}, error) do
+    message = TestServer.report_error(instance, error, Instance.options(instance))
 
-    {:reply, :ok, {:text, Exception.format(:error, exception, stacktrace)}, state}
+    {:reply, :ok, {:text, message}, state}
   end
 
-  defp append_formatted_frame(message, frame) do
+  defp format_frame(frame), do: inspect(frame)
+
+  defp format_handlers({[], []}), do: "There are no active websocket handlers."
+
+  defp format_handlers({[], suspended_websocket_handlers}) do
     """
-    #{message}:
+    The following websocket handlers have been processed:
 
-    #{inspect(frame)}
-    """
-  end
-
-  defp append_formatted_websocket_handlers(message, instance, websocket_ref) do
-    websocket_handlers =
-      Instance.websocket_handlers(instance)
-      |> Enum.filter(&(&1.websocket_ref == websocket_ref))
-      |> Enum.split_with(&(not &1.suspended))
-
-    """
-    #{message}
-
-    #{format_websocket_handlers(websocket_handlers)}
+    #{Instance.format_websocket_handlers(suspended_websocket_handlers)}\
     """
   end
 
-  defp format_websocket_handlers({[], suspended_websocket_handlers}) do
-    message = "No active websocket handlers."
-
-    case suspended_websocket_handlers do
-      [] ->
-        message
-
-      websocket_handlers ->
-        """
-        #{message} The following websocket handlers have been processed:
-
-        #{Instance.format_websocket_handlers(websocket_handlers)}
-        """
-    end
-  end
-
-  defp format_websocket_handlers({active_websocket_handlers, _suspended_websocket_handlers}) do
+  defp format_handlers({active_websocket_handlers, _suspended_websocket_handlers}) do
     """
-    Active websocket handlers:
+    The following websocket handlers are active:
 
-    #{Instance.format_websocket_handlers(active_websocket_handlers)}
+    #{Instance.format_websocket_handlers(active_websocket_handlers)}\
     """
   end
 
-  defp handle_reply({:reply, frame, state}, instance, websocket_ref),
-    do: {:reply, :ok, frame, {instance, websocket_ref, state}}
+  defp handle_reply({:reply, frame, state}, instance, websocket),
+    do: {:reply, :ok, frame, {instance, websocket, state}}
 
-  defp handle_reply({:ok, state}, instance, websocket_ref),
-    do: {:ok, {instance, websocket_ref, state}}
+  defp handle_reply({:ok, state}, instance, websocket),
+    do: {:ok, {instance, websocket, state}}
 
-  def handle_info({:send, {options, stacktrace}}, {instance, websocket_ref, state}) do
+  def handle_info({:send, {options, stacktrace}}, {instance, websocket, state}) do
     case Instance.dispatch(
            instance,
-           {:websocket, {:send, websocket_ref, options, state, stacktrace}}
+           {:websocket, {:send, websocket.ref, options, state, stacktrace}}
          ) do
       {:ok, result} ->
-        handle_reply(result, instance, websocket_ref)
+        handle_reply(result, instance, websocket)
 
-      {:error, {error, stacktrace}} ->
-        handle_error_reply({instance, websocket_ref, state}, {error, stacktrace})
+      {:error, {exception, stacktrace}} ->
+        handle_error_reply({instance, websocket, state}, {exception, stacktrace})
     end
   end
 end

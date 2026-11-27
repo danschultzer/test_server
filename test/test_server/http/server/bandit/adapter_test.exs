@@ -2,7 +2,7 @@ defmodule TestServer.HTTP.Server.Bandit.AdapterTest do
   use ExUnit.Case
   doctest TestServer.HTTP.Server.Bandit.Adapter
 
-  import ExUnit.CaptureIO
+  import TestServer.TestHelper
   import ExUnit.CaptureLog
 
   @options [scheme: :https, http_server: {TestServer.HTTP.Server.Bandit, []}]
@@ -20,9 +20,12 @@ defmodule TestServer.HTTP.Server.Bandit.AdapterTest do
       use ExUnit.Case
 
       test "fails" do
-        _ = Process.flag(:trap_exit, true)
-        {TestServer.HTTP, instance_pid} = instance = TestServer.HTTP.start!(unquote(@options))
-        monitor = Process.monitor(instance_pid)
+        false = Process.flag(:trap_exit, true)
+
+        {{:ok, instance}, start_stacktrace_entry} =
+          with_call_stacktrace_entry do
+            TestServer.HTTP.start(unquote(@options))
+          end
 
         TestServer.HTTP.handle(
           to: fn conn ->
@@ -39,28 +42,36 @@ defmodule TestServer.HTTP.Server.Bandit.AdapterTest do
           end
         )
 
-        send(__MODULE__, {:instance, instance})
+        {TestServer.HTTP, instance_pid} = instance
+        monitor = Process.monitor(instance_pid)
 
         assert {:error, _} = unquote(__MODULE__).http2_request(TestServer.HTTP.url())
-
         assert_receive {:DOWN, ^monitor, :process, ^instance_pid, {:plug, :noproc}}, 1_000
+
+        send(__MODULE__, {:instance, instance})
+        send(__MODULE__, {:start, start_stacktrace_entry})
       end
     end
 
     Process.register(self(), PlugProcessCrashTest)
 
-    assert {log, io} =
-             with_io(fn ->
-               capture_log(fn -> assert %{failures: 1} = ExUnit.run() end)
-             end)
+    {io, log} = with_log(fn -> assert_test_run_failure() end)
 
-    assert_received {:instance, {TestServer.HTTP, instance_pid}}
+    assert_received {:instance, {TestServer.HTTP, instance_pid} = instance}
+    assert_received {:start, start_stacktrace_entry}
 
-    assert io =~
-             "expected TestServer.HTTP.Instance #{inspect(instance_pid)} to be running, but it exited with reason:\n"
+    assert_test_failure_io io,
+                           """
+                           ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
-    assert io =~ "     {:plug, :noproc}"
-    assert log =~ "** (stop) {:plug, :noproc}"
+                           {:plug, :noproc}
+                           """,
+                           stacktrace: [_start, ^{:test, start_stacktrace_entry}]
+
+    assert log =~ """
+           GenServer #{inspect(instance_pid)} terminating
+           ** (stop) {:plug, :noproc}
+           """
   end
 
   test "Plug.Conn.send_resp/3" do
@@ -178,8 +189,8 @@ defmodule TestServer.HTTP.Server.Bandit.AdapterTest do
 
         http2_request(url, options)
 
-      {:error, error} ->
-        {:error, error}
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 end

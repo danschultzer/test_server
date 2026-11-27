@@ -5,7 +5,7 @@ defmodule TestServer.SSH.Channel do
 
   alias TestServer.SSH.Instance
 
-  defstruct [:instance, :channel_id, :channel_ref, :options, :channel_state]
+  defstruct [:instance, :channel_id, :channel_ref, :options, :stacktrace, :channel_state]
 
   @impl true
   def init(options) do
@@ -21,44 +21,52 @@ defmodule TestServer.SSH.Channel do
 
   def handle_msg({:ssh_channel_up, channel_id, connection}, state) do
     case Instance.dispatch(state.instance, {:channel_up, channel_id, connection}) do
-      {:ok, {channel_ref, options}} ->
-        {:ok, %{state | channel_id: channel_id, channel_ref: channel_ref, options: options}}
+      {:ok, %{ref: channel_ref, options: options, stacktrace: stacktrace}} ->
+        {:ok,
+         %{
+           state
+           | channel_id: channel_id,
+             channel_ref: channel_ref,
+             options: options,
+             stacktrace: stacktrace
+         }}
 
       {:error, :not_found} ->
-        message =
-          append_formatted_channels(
-            "#{TestServer.format_instance(state.instance)} received an unexpected SSH channel up message for channel ID #{channel_id} on connection #{inspect(connection)}.",
-            state.instance
-          )
+        channels = Instance.channels(state.instance)
+        options = Instance.options(state.instance)
+        start_stacktrace = Keyword.fetch!(options, :stacktrace)
 
-        send_error(connection, channel_id, state.instance, {RuntimeError.exception(message), []})
+        formatted_channels =
+          case channels do
+            [] -> ""
+            _ -> " #{format_channels(channels)}"
+          end
+
+        message =
+          """
+          expected an available channel
+
+          The channel up request is rejected because there are no available channels.#{formatted_channels}
+          """
+
+        error = {RuntimeError.exception(message), start_stacktrace}
+
+        send_error(connection, channel_id, state.instance, error)
 
         {:stop, channel_id, state}
     end
   end
 
-  defp append_formatted_channels(message, instance) do
-    """
-    #{message}
-
-    #{format_channels(Instance.channels(instance))}
-    """
-  end
-
-  defp format_channels([]), do: "No channels registered."
-
   defp format_channels(channels) do
     """
     The following channels were registered:
 
-    #{Instance.format_channels(channels)}
+    #{Instance.format_channels(channels)}\
     """
   end
 
-  defp send_error(connection, channel_id, instance, {exception, stacktrace}) do
-    options = Instance.options(instance)
-    :ok = TestServer.report_error(instance, {exception, stacktrace}, options)
-    message = Exception.format(:error, exception, stacktrace)
+  defp send_error(connection, channel_id, instance, error) do
+    message = TestServer.report_error(instance, error, Instance.options(instance))
 
     :ssh_connection.send(connection, channel_id, message)
   end
@@ -169,12 +177,21 @@ defmodule TestServer.SSH.Channel do
          } = reply,
          {:error, :not_found}
        ) do
-    message =
-      "#{TestServer.format_instance(state.instance)} received an unexpected SSH message"
-      |> append_formatted_frame(frame)
-      |> append_formatted_handlers(state.instance)
+    handlers =
+      Instance.handlers(state.instance)
+      |> Enum.filter(&(&1.channel_ref == state.channel_ref))
+      |> Enum.split_with(&(not &1.suspended))
 
-    send_error(connection, channel_id, state.instance, {RuntimeError.exception(message), []})
+    message =
+      """
+      expected a handler to match message #{format_frame(frame)}
+
+      #{format_handlers(handlers)}
+      """
+
+    error = {RuntimeError.exception(message), state.stacktrace}
+
+    send_error(connection, channel_id, state.instance, error)
 
     reply
   end
@@ -192,45 +209,23 @@ defmodule TestServer.SSH.Channel do
     reply
   end
 
-  defp append_formatted_frame(message, frame) do
-    """
-    #{message}:
+  defp format_frame(frame), do: inspect(frame)
 
-    #{inspect(frame)}
-    """
-  end
-
-  defp append_formatted_handlers(message, instance) do
-    handlers = Enum.split_with(Instance.handlers(instance), &(not &1.suspended))
-
-    """
-    #{message}
-
-    #{format_handlers(handlers)}
-    """
-  end
+  defp format_handlers({[], []}), do: "There are no active handlers."
 
   defp format_handlers({[], suspended_handlers}) do
-    message = "No active handlers."
+    """
+    The following handlers have been processed:
 
-    case suspended_handlers do
-      [] ->
-        message
-
-      suspended_handlers ->
-        """
-        #{message} The following handlers have been processed:
-
-        #{Instance.format_handlers(suspended_handlers)}
-        """
-    end
+    #{Instance.format_handlers(suspended_handlers)}\
+    """
   end
 
   defp format_handlers({active_handlers, _suspended_handlers}) do
     """
-    Active handlers:
+    The following handlers are active:
 
-    #{Instance.format_handlers(active_handlers)}
+    #{Instance.format_handlers(active_handlers)}\
     """
   end
 

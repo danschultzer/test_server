@@ -2,71 +2,147 @@ defmodule TestServerTest do
   use ExUnit.Case
   doctest TestServer
 
-  import ExUnit.CaptureIO
+  import TestServer.TestHelper
   import ExUnit.CaptureLog
 
   defmodule FakeProtocol do
     defmodule Instance do
       use GenServer
 
+      @stacktrace_file __ENV__.file |> Path.relative_to_cwd() |> String.to_charlist()
+
       def start_link(options), do: GenServer.start_link(__MODULE__, options)
 
-      @impl true
-      def init(options), do: Keyword.get(options, :init, fn -> {:ok, %{}} end).()
+      def options({TestServerTest.FakeProtocol, instance}), do: GenServer.call(instance, :options)
 
       @impl true
-      def handle_info(:crash, _state), do: raise("boom")
+      def init(options), do: Keyword.get(options, :init, fn -> {:ok, options} end).()
 
-      def handle_info({:stop, reason}, state), do: {:stop, reason, state}
+      @impl true
+      def handle_call(:options, _from, options), do: {:reply, options, options}
+
+      @impl true
+      @handle_info_line __ENV__.line + 1
+      def handle_info(:crash, _options), do: raise("boom")
+
+      def handle_info({:stop, reason}, options), do: {:stop, reason, options}
+
+      def handle_info_crash_stacktrace_entry do
+        {__MODULE__, :handle_info, 2, [file: @stacktrace_file, line: @handle_info_line]}
+      end
     end
 
+    @stacktrace_file __ENV__.file |> Path.relative_to_cwd() |> String.to_charlist()
+
+    @start_line __ENV__.line + 4
+    def start(options \\ []) do
+      Keyword.validate!(options, [:verify_instance, :init, :log])
+
+      stacktrace = TestServer.capture_stacktrace()
+      verify_instance_fn = Keyword.get(options, :verify_instance, fn _instance -> :ok end)
+
+      TestServer.start_instance(__MODULE__, stacktrace, options, verify_instance_fn)
+    end
+
+    @start_bang_line __ENV__.line + 2
+    def start!(options \\ []) do
+      {:ok, instance} = start(options)
+
+      instance
+    end
+
+    @raise_on_stop_line __ENV__.line + 5
     def stop(instance) do
-      result = TestServer.stop_instance(instance)
+      stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+      result = TestServer.stop_instance(instance, stacktrace)
 
       Process.get({unquote(__MODULE__), :raise_on_stop}) && raise "boom"
 
       result
     end
+
+    def stop do
+      instance =
+        TestServer.fetch_protocol_instance!(
+          __MODULE__,
+          {:stop, 1},
+          TestServer.capture_caller_stacktrace(__MODULE__)
+        )
+
+      stop(instance)
+    end
+
+    def assert_instance_alive!(instance) do
+      stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+
+      TestServer.assert_instance_alive!(instance, stacktrace)
+    end
+
+    def start_stacktrace_entry do
+      {__MODULE__, :start, 1, [file: @stacktrace_file, line: @start_line]}
+    end
+
+    def start_bang_stacktrace_entry do
+      {__MODULE__, :start!, 1, [file: @stacktrace_file, line: @start_bang_line]}
+    end
+
+    def stop_raise_stacktrace_entry do
+      {__MODULE__, :stop, 1, [file: @stacktrace_file, line: @raise_on_stop_line]}
+    end
+
+    def handle_info_crash_stacktrace_entry, do: Instance.handle_info_crash_stacktrace_entry()
   end
 
-  describe "start_instance/3" do
+  @stacktrace_file __ENV__.file |> Path.relative_to_cwd() |> String.to_charlist()
+  @dummy_stacktrace_entry {__MODULE__, :func, 1, [file: @stacktrace_file, line: 1]}
+
+  describe "start_instance/4" do
     test "when not called from a test process" do
-      assert %ArgumentError{
-               message:
-                 "cannot start a TestServerTest.FakeProtocol instance outside a test process"
-             } =
-               Task.async(fn ->
-                 try do
-                   TestServer.start_instance(FakeProtocol, [], fn _instance -> :ok end)
-                 rescue
-                   error -> error
-                 end
-               end)
-               |> Task.await()
+      task =
+        Task.async(fn ->
+          assert_raise_at_call ArgumentError,
+                               "expected function to be called inside an ExUnit test process",
+                               stacktrace: [:call | _] do
+            FakeProtocol.start()
+          end
+        end)
+
+      assert {%ArgumentError{}, _stacktrace} = Task.await(task)
     end
 
     test "when `:log` option is invalid" do
       options = [log: :invalid]
 
-      assert_raise ArgumentError,
-                   ~r/expected :log to be one of :emergency, :alert, :critical, :error, :warning, :notice, :info, :debug, got: :invalid/,
-                   fn ->
-                     TestServer.start_instance(FakeProtocol, options, fn _instance -> :ok end)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :log to be one of :emergency, :alert, :critical, :error, :warning, :notice, :info, :debug, false, got: :invalid" do
+        FakeProtocol.start(options)
+      end
+    end
+
+    test "when `:log` option is invalid with nested start call" do
+      assert_raise_at_call ArgumentError,
+                           "expected :log to be one of :emergency, :alert, :critical, :error, :warning, :notice, :info, :debug, false, got: :invalid" do
+        FakeProtocol.start!(log: :invalid)
+      end
     end
 
     test "when instance fails to start" do
       options = [init: fn -> {:stop, {:shutdown, :boom}} end]
 
-      assert {:error, {:shutdown, :boom}} =
-               TestServer.start_instance(FakeProtocol, options, fn _instance -> :ok end)
+      assert {:error, {:shutdown, :boom}} = FakeProtocol.start(options)
     end
 
     test "when instance raises on start" do
-      options = [init: fn -> raise "boom" end]
+      init_fn_line = __ENV__.line + 1
+      init_fn = fn -> raise "boom" end
+      {:name, name} = Function.info(init_fn, :name)
 
-      assert_raise RuntimeError, "boom", fn ->
-        TestServer.start_instance(FakeProtocol, options, fn _instance -> :ok end)
+      assert_raise_at_call RuntimeError,
+                           "boom",
+                           stacktrace: [
+                             {__MODULE__, ^name, 0, file: @stacktrace_file, line: ^init_fn_line}
+                           ] do
+        FakeProtocol.start(init: init_fn)
       end
     end
 
@@ -75,36 +151,40 @@ defmodule TestServerTest do
         use ExUnit.Case
 
         test "fails" do
-          {:ok, {unquote(__MODULE__).FakeProtocol, instance_pid} = instance} =
-            TestServer.start_instance(
-              unquote(__MODULE__).FakeProtocol,
-              [],
-              fn _instance -> :ok end
-            )
+          {:ok, instance} = FakeProtocol.start()
+          {unquote(__MODULE__).FakeProtocol, instance_pid} = instance
 
           send(__MODULE__, {:instance, instance})
           send(__MODULE__, {:test_pid, self()})
-
           send(instance_pid, :crash)
 
-          assert_receive :nothing, 1_000, "instance did not crash immediately"
+          # We wait for the instance to crash the test process
+          assert_receive :never, 1_000
         end
       end
 
       Process.register(self(), StartInstanceInstanceCrashTest)
 
-      assert {log, io} =
-               with_io(fn ->
-                 capture_log(fn -> assert %{failures: 1} = ExUnit.run() end)
-               end)
-
+      assert {io, log} = with_log(fn -> assert_test_run_failure() end)
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
       assert_received {:test_pid, test_pid}
 
-      assert io =~
-               "(EXIT from #{inspect(test_pid)}) an exception was raised:\n         ** (RuntimeError) boom"
+      expected_io =
+        """
+        ** (EXIT from #{inspect(test_pid)}) an exception was raised:
+            ** (RuntimeError) boom
+                #{format_stacktrace_entry(FakeProtocol.handle_info_crash_stacktrace_entry())}
+        """
 
-      assert log =~ "GenServer #{inspect(instance_pid)} terminating\n** (RuntimeError) boom"
+      expected_log =
+        """
+        GenServer #{inspect(instance_pid)} terminating
+        ** (RuntimeError) boom
+            #{format_stacktrace_entry(FakeProtocol.handle_info_crash_stacktrace_entry())}
+        """
+
+      assert_test_failure_io io, ~r/#{Regex.escape(expected_io)}/
+      assert log =~ expected_log
       assert %{active: 0} = DynamicSupervisor.count_children(TestServer.InstanceSupervisor)
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
       refute Process.alive?(instance_pid)
@@ -115,14 +195,10 @@ defmodule TestServerTest do
         use ExUnit.Case
 
         test "fails" do
-          {:ok, instance} =
-            TestServer.start_instance(
-              unquote(__MODULE__).FakeProtocol,
-              [],
-              fn _instance -> :ok end
-            )
-
-          send(__MODULE__, {:instance, instance})
+          {{:ok, instance}, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              FakeProtocol.start()
+            end
 
           on_exit(fn ->
             {FakeProtocol, instance_pid} = instance
@@ -130,26 +206,45 @@ defmodule TestServerTest do
 
             send(instance_pid, :crash)
 
-            assert_receive {:DOWN, ^monitor, :process, ^instance_pid,
-                            {%RuntimeError{}, _stacktrace}}
+            assert_receive {:DOWN, ^monitor, :process, ^instance_pid, reason}
+            assert {%RuntimeError{message: "boom"}, _stacktrace} = reason
           end)
+
+          send(__MODULE__, {:start, start_stacktrace_entry})
+          send(__MODULE__, {:instance, instance})
         end
       end
 
       Process.register(self(), StartInstanceTestEndInstanceCrashTest)
 
-      assert {log, io} =
-               with_io(fn ->
-                 capture_log(fn -> assert %{failures: 1} = ExUnit.run() end)
-               end)
-
+      assert {io, log} = with_log(fn -> assert_test_run_failure() end)
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
-      assert log =~ "GenServer #{inspect(instance_pid)} terminating\n** (RuntimeError) boom"
+      assert_received {:start, start_stacktrace_entry}
 
-      assert io =~
-               "expected TestServerTest.FakeProtocol.Instance #{inspect(instance_pid)} to be running, but it exited with reason:\n"
+      expected_io =
+        """
+        ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
-      assert io =~ "     an exception was raised:\n         ** (RuntimeError) boom"
+        an exception was raised:
+            ** (RuntimeError) boom
+                #{format_stacktrace_entry(FakeProtocol.handle_info_crash_stacktrace_entry())}
+        """
+
+      expected_log =
+        """
+        GenServer #{inspect(instance_pid)} terminating
+        ** (RuntimeError) boom
+            #{format_stacktrace_entry(FakeProtocol.handle_info_crash_stacktrace_entry())}
+        """
+
+      assert_test_failure_io io,
+                             ~r/#{Regex.escape(expected_io)}/,
+                             stacktrace: [
+                               ^FakeProtocol.start_stacktrace_entry(),
+                               ^{:test, start_stacktrace_entry}
+                             ]
+
+      assert log =~ expected_log
       assert %{active: 0} = DynamicSupervisor.count_children(TestServer.InstanceSupervisor)
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
       refute Process.alive?(instance_pid)
@@ -160,14 +255,10 @@ defmodule TestServerTest do
         use ExUnit.Case
 
         test "succeeds" do
-          {:ok, instance} =
-            TestServer.start_instance(
-              unquote(__MODULE__).FakeProtocol,
-              [],
-              fn _instance -> :ok end
-            )
+          verify_instance_fn = fn _instance -> raise "boom" end
+          {:ok, instance} = FakeProtocol.start(verify_instance: verify_instance_fn)
 
-          TestServer.stop_instance(instance)
+          FakeProtocol.stop(instance)
 
           send(__MODULE__, {:instance, instance})
         end
@@ -175,42 +266,50 @@ defmodule TestServerTest do
 
       Process.register(self(), StartInstanceTestEndInstanceStoppedTest)
 
-      assert capture_io(fn -> assert %{failures: 0} = ExUnit.run() end)
+      assert assert_test_run_success()
       assert_received {:instance, instance}
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
     end
 
-    test "when test ends when instance exited" do
-      defmodule StartInstanceTestEndInstanceExitedTest do
+    test "when test ends when instance exited before verification with nested start call" do
+      defmodule StartInstanceTestEndInstanceExitedBeforeVerifyTest do
         use ExUnit.Case
 
         test "fails" do
-          {:ok, instance} =
-            TestServer.start_instance(
-              unquote(__MODULE__).FakeProtocol,
-              [],
-              fn _instance -> :ok end
-            )
+          {instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              FakeProtocol.start!()
+            end
 
           {unquote(__MODULE__).FakeProtocol, instance_pid} = instance
           monitor = Process.monitor(instance_pid)
 
           assert Process.exit(instance_pid, :shutdown)
-          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, :shutdown}, 1_000
+          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, :shutdown}
 
           send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:start, start_stacktrace_entry})
         end
       end
 
-      Process.register(self(), StartInstanceTestEndInstanceExitedTest)
+      Process.register(self(), StartInstanceTestEndInstanceExitedBeforeVerifyTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert_received {:instance, {FakeProtocol, instance_pid} = instance}
+      assert io = assert_test_run_failure()
+      assert_received {:instance, instance}
+      assert_received {:start, start_stacktrace_entry}
 
-      assert io =~
-               "expected TestServerTest.FakeProtocol.Instance #{inspect(instance_pid)} to be running, but it exited with reason:\n"
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
-      assert io =~ "\n     shutdown\n"
+                             shutdown
+                             """,
+                             stacktrace: [
+                               ^FakeProtocol.start_stacktrace_entry(),
+                               ^FakeProtocol.start_bang_stacktrace_entry(),
+                               ^{:test, start_stacktrace_entry}
+                             ]
+
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
     end
 
@@ -219,31 +318,35 @@ defmodule TestServerTest do
         use ExUnit.Case
 
         test "fails" do
-          {:ok, instance} =
-            TestServer.start_instance(
-              unquote(__MODULE__).FakeProtocol,
-              [],
-              fn _instance -> :ok end
-            )
+          {{:ok, instance}, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              FakeProtocol.start()
+            end
 
           {unquote(__MODULE__).FakeProtocol, instance_pid} = instance
           monitor = Process.monitor(instance_pid)
 
           assert Process.exit(instance_pid, :shutdown)
-          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, :shutdown}, 1_000
-          assert TestServer.InstanceManager.delete_instance_entry(instance) == :ok
+          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, :shutdown}
+          assert {:ok, _entry} = TestServer.InstanceManager.delete_instance_entry(instance)
 
           send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:start, start_stacktrace_entry})
         end
       end
 
       Process.register(self(), StartInstanceTestEndInstanceDoesNotExistTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert_received {:instance, {FakeProtocol, instance_pid}}
+      assert io = assert_test_run_failure()
+      assert_received {:instance, instance}
+      assert_received {:start, start_stacktrace_entry}
 
-      assert io =~
-               "expected TestServerTest.FakeProtocol.Instance #{inspect(instance_pid)} to be a TestServer-managed instance"
+      assert_test_failure_io io,
+                             "** (RuntimeError) expected #{TestServer.format_instance(instance)} to be a TestServer-managed instance",
+                             stacktrace: [
+                               ^FakeProtocol.start_stacktrace_entry(),
+                               ^{:test, start_stacktrace_entry}
+                             ]
     end
 
     test "when test ends when verify_instance_fn raises exception" do
@@ -251,22 +354,37 @@ defmodule TestServerTest do
         use ExUnit.Case
 
         test "fails" do
-          {:ok, instance} =
-            TestServer.start_instance(
-              unquote(__MODULE__).FakeProtocol,
-              [],
+          {verify_instance_fn, verify_instance_stacktrace_entry} =
+            with_call_stacktrace_entry do
               fn _instance -> raise "boom" end
-            )
+            end
 
+          {:ok, instance} = FakeProtocol.start(verify_instance: verify_instance_fn)
+
+          send(__MODULE__, {:verify_instance, verify_instance_stacktrace_entry})
           send(__MODULE__, {:instance, instance})
         end
       end
 
       Process.register(self(), StartInstanceTestEndVerifyInstanceFnFailsTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "** (RuntimeError) boom"
+      assert io = assert_test_run_failure()
+      assert_received {:verify_instance, verify_instance_stacktrace_entry}
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
+
+      {_io, stacktrace} =
+        assert_test_failure_io io,
+                               "** (RuntimeError) boom",
+                               stacktrace: [
+                                 ^verify_instance_stacktrace_entry
+                                 | _full_trace
+                               ]
+
+      assert String.ends_with?(
+               List.last(stacktrace),
+               "ExUnit.OnExitHandler.on_exit_runner_loop/0"
+             )
+
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
       refute Process.alive?(instance_pid)
     end
@@ -276,22 +394,33 @@ defmodule TestServerTest do
         use ExUnit.Case
 
         test "fails" do
-          {:ok, instance} =
-            TestServer.start_instance(
-              unquote(__MODULE__).FakeProtocol,
-              [],
+          {verify_instance_fn, verify_instance_stacktrace_entry} =
+            with_call_stacktrace_entry do
               fn _instance -> exit(:boom) end
-            )
+            end
 
+          {:ok, instance} = FakeProtocol.start(verify_instance: verify_instance_fn)
+
+          send(__MODULE__, {:verify_instance, verify_instance_stacktrace_entry})
           send(__MODULE__, {:instance, instance})
         end
       end
 
       Process.register(self(), StartInstanceTestEndVerifyExitsTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "** (exit) :boom"
+      assert io = assert_test_run_failure()
+      assert_received {:verify_instance, verify_instance_stacktrace_entry}
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
+
+      {_io, stacktrace} =
+        assert_test_failure_io io,
+                               "** (exit) :boom",
+                               stacktrace: [
+                                 ^verify_instance_stacktrace_entry
+                                 | _full_trace
+                               ]
+
+      assert List.last(stacktrace) =~ "ExUnit.OnExitHandler"
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
       refute Process.alive?(instance_pid)
     end
@@ -302,10 +431,8 @@ defmodule TestServerTest do
 
         test "fails" do
           {:ok, instance} =
-            TestServer.start_instance(
-              unquote(__MODULE__).FakeProtocol,
-              [],
-              fn _instance ->
+            FakeProtocol.start(
+              verify_instance: fn _instance ->
                 Process.put({unquote(__MODULE__).FakeProtocol, :raise_on_stop}, true)
 
                 :ok
@@ -317,50 +444,50 @@ defmodule TestServerTest do
       end
 
       Process.register(self(), StartInstanceTestEndStoppingInstanceFailsTest)
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "** (RuntimeError) boom"
+
+      assert io = assert_test_run_failure()
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
+
+      {_io, stacktrace} =
+        assert_test_failure_io io,
+                               "** (RuntimeError) boom",
+                               stacktrace: [
+                                 ^FakeProtocol.stop_raise_stacktrace_entry()
+                                 | _full_trace
+                               ]
+
+      assert List.last(stacktrace) =~ "ExUnit.OnExitHandler"
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
       refute Process.alive?(instance_pid)
     end
 
-    test "when test ends when has many error reports" do
+    test "when test ends when there are multiple error reports" do
       defmodule StartInstanceTestEndVerifyManyErrorsTest do
         use ExUnit.Case
 
         test "fails" do
-          {:ok, instance} =
-            TestServer.start_instance(
-              unquote(__MODULE__).FakeProtocol,
-              [],
-              fn _instance -> :ok end
-            )
-
-          {:current_stacktrace, stacktrace} = Process.info(self(), :current_stacktrace)
-
-          TestServer.report_error(
-            instance,
-            {ArgumentError.exception("error without stacktrace"), []},
-            log: false
-          )
-
-          TestServer.report_error(
-            instance,
-            {ArgumentError.exception("error with stacktrace"), stacktrace},
-            log: false
-          )
+          {:ok, instance} = FakeProtocol.start()
+          stacktrace = [unquote(Macro.escape(@dummy_stacktrace_entry))]
+          error_1 = {RuntimeError.exception("exception 1"), stacktrace}
+          _message_1 = TestServer.report_error(instance, error_1, log: false)
+          error_2 = {RuntimeError.exception("exception 2"), stacktrace}
+          _message_2 = TestServer.report_error(instance, error_2, log: false)
 
           send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:error, error_1})
         end
       end
 
       Process.register(self(), StartInstanceTestEndVerifyManyErrorsTest)
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
 
-      assert io =~ "expected no errors, got:\n"
-      assert io =~ "     ** (ArgumentError) error without stacktrace\n"
-      assert io =~ "     ** (ArgumentError) error with stacktrace\n         (elixir"
+      assert io = assert_test_run_failure()
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
+      assert_received {:error, {error_1, _stacktrace}}
+
+      assert_test_failure_io io,
+                             "** (RuntimeError) #{Exception.message(error_1)}",
+                             stacktrace: [@dummy_stacktrace_entry]
+
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
       refute Process.alive?(instance_pid)
     end
@@ -370,43 +497,33 @@ defmodule TestServerTest do
         use ExUnit.Case
 
         test "fails" do
-          {:ok, instance} =
-            TestServer.start_instance(
-              unquote(__MODULE__).FakeProtocol,
-              [],
-              fn instance ->
-                {:current_stacktrace, stacktrace} = Process.info(self(), :current_stacktrace)
+          FakeProtocol.start(
+            verify_instance: fn instance ->
+              stacktrace = [unquote(Macro.escape(@dummy_stacktrace_entry))]
+              error = {ArgumentError.exception("verification exception"), stacktrace}
+              _message = TestServer.report_error(instance, error, log: false)
 
-                :ok =
-                  TestServer.report_error(
-                    instance,
-                    {ArgumentError.exception("error with stacktrace"), stacktrace},
-                    log: false
-                  )
-
-                :ok
-              end
-            )
-
-          TestServer.report_error(
-            instance,
-            {ArgumentError.exception("error without stacktrace"), []},
-            log: false
+              :ok
+            end
           )
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      assert io = assert_test_run_failure()
 
-      assert io =~ "expected no errors, got:\n"
-      assert io =~ "     ** (ArgumentError) error without stacktrace\n"
-      assert io =~ "     ** (ArgumentError) error with stacktrace\n         (elixir"
+      assert_test_failure_io io,
+                             "** (ArgumentError) verification exception",
+                             stacktrace: [@dummy_stacktrace_entry]
     end
   end
 
-  describe "assert_instance_alive!/1" do
+  describe "assert_instance_alive!/2" do
     test "when instance entry running when process is not alive" do
-      {:ok, instance} = TestServer.start_instance(FakeProtocol, [], fn _instance -> :ok end)
+      {{:ok, instance}, start_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          FakeProtocol.start()
+        end
+
       :ok = delete_instance_entry_on_exit(instance)
       manager_pid = Process.whereis(TestServer.InstanceManager)
       {FakeProtocol, instance_pid} = instance
@@ -416,82 +533,244 @@ defmodule TestServerTest do
         with_suspended_process(manager_pid, fn ->
           task =
             Task.async(fn ->
-              error =
-                assert_raise RuntimeError, fn ->
-                  TestServer.assert_instance_alive!(instance)
-                end
+              assert_raise_at_call RuntimeError,
+                                   """
+                                   expected #{TestServer.format_instance(instance)} to be running, but it exited
 
-              {:error, error}
+                                   killed
+                                   """,
+                                   stacktrace: [
+                                     ^FakeProtocol.start_stacktrace_entry(),
+                                     ^start_stacktrace_entry
+                                   ] do
+                FakeProtocol.assert_instance_alive!(instance)
+              end
             end)
 
           :ok = subscribe_message_inbox(manager_pid)
 
           assert_receive {^manager_pid, {:"$gen_call", _from, {:fetch_entry, ^instance}}}
           assert Process.exit(instance_pid, :kill)
-          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, :killed}, 1_000
+          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, :killed}
 
           task
         end)
 
-      assert {:error, error} = Task.await(task)
-      message = Exception.message(error)
+      assert {exception, _stacktrace} = Task.await(task)
 
-      assert message =~
-               "expected TestServerTest.FakeProtocol.Instance #{inspect(instance_pid)} to be running, but it exited with reason:\n\nkilled"
+      assert Exception.message(exception) =~
+               "expected #{TestServer.format_instance(instance)} to be running, but it exited"
+    end
+
+    test "when instance running" do
+      {:ok, instance} = FakeProtocol.start()
+
+      assert entry = FakeProtocol.assert_instance_alive!(instance)
+      assert entry.status == :running
+      assert entry.instance == instance
+    end
+
+    test "when instance stopped" do
+      {:ok, instance} = FakeProtocol.start()
+
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          FakeProtocol.stop(instance)
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        FakeProtocol.assert_instance_alive!(instance)
+      end
+    end
+
+    test "when instance exited" do
+      false = Process.flag(:trap_exit, true)
+
+      {{:ok, instance}, start_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          FakeProtocol.start()
+        end
+
+      {FakeProtocol, instance_pid} = instance
+      monitor = Process.monitor(instance_pid)
+      :ok = delete_instance_entry_on_exit(instance)
+
+      assert Process.exit(instance_pid, :kill)
+      assert_receive {:DOWN, ^monitor, :process, ^instance_pid, :killed}
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it exited
+
+                           killed
+                           """,
+                           stacktrace: [
+                             ^FakeProtocol.start_stacktrace_entry(),
+                             ^start_stacktrace_entry
+                           ] do
+        FakeProtocol.assert_instance_alive!(instance)
+      end
+    end
+
+    test "when instance doesn't exist" do
+      instance = {FakeProtocol, self()}
+
+      assert_raise_at_call RuntimeError,
+                           "expected #{TestServer.format_instance(instance)} to be a TestServer-managed instance" do
+        FakeProtocol.assert_instance_alive!(instance)
+      end
+    end
+  end
+
+  describe "fetch_protocol_instance!/3" do
+    test "with multiple instances" do
+      {{:ok, instance_1}, start_stacktrace_entry_1} =
+        with_call_stacktrace_entry do
+          FakeProtocol.start()
+        end
+
+      {instance_2, start_stacktrace_entry_2} = nested_fake_protocol_start_call()
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one instance to be running, got 2
+
+                           Pass the instance to #{Exception.format_mfa(FakeProtocol, :stop, 1)} when running multiple instances.
+
+                           The following instances are currently running:
+
+                             #1: #{TestServer.format_instance(instance_1)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_1)}
+
+                             #2: #{TestServer.format_instance(instance_2)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_2)}
+                           """ do
+        FakeProtocol.stop()
+      end
+    end
+
+    defp nested_fake_protocol_start_call do
+      with_call_stacktrace_entry do
+        FakeProtocol.start!()
+      end
+    end
+
+    test "with multiple instances when stacktrace is truncated by system" do
+      {{:ok, instance_1}, start_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          FakeProtocol.start()
+        end
+
+      previous_depth = :erlang.system_flag(:backtrace_depth, 4)
+
+      instance_2 =
+        try do
+          FakeProtocol.start!()
+        after
+          :erlang.system_flag(:backtrace_depth, previous_depth)
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one instance to be running, got 2
+
+                           Pass the instance to #{Exception.format_mfa(FakeProtocol, :stop, 1)} when running multiple instances.
+
+                           The following instances are currently running:
+
+                             #1: #{TestServer.format_instance(instance_1)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry)}
+
+                             #2: #{TestServer.format_instance(instance_2)}
+                                 started at #{format_stacktrace_entry(FakeProtocol.start_bang_stacktrace_entry())}
+                           """ do
+        FakeProtocol.stop()
+      end
     end
   end
 
   describe "stop_instance/2" do
     test "when instance doesn't exist" do
-      instance_pid = self()
       instance = {FakeProtocol, self()}
 
-      error =
-        assert_raise RuntimeError, fn -> assert TestServer.stop_instance(instance) == :ok end
-
-      assert Exception.message(error) =~
-               "expected TestServerTest.FakeProtocol.Instance #{inspect(instance_pid)} to be a TestServer-managed instance"
+      assert_raise_at_call RuntimeError,
+                           "expected #{TestServer.format_instance(instance)} to be a TestServer-managed instance" do
+        FakeProtocol.stop(instance)
+      end
     end
 
     test "with stopped instance" do
-      {:ok, instance} = TestServer.start_instance(FakeProtocol, [], fn _instance -> :ok end)
-      {FakeProtocol, instance_pid} = instance
-      :ok = TestServer.stop_instance(instance)
+      {:ok, instance} = FakeProtocol.start()
 
-      error =
-        assert_raise RuntimeError, fn ->
-          TestServer.stop_instance(instance)
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          FakeProtocol.stop(instance)
         end
 
-      message = Exception.message(error)
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
 
-      assert message =~
-               "expected TestServerTest.FakeProtocol.Instance #{inspect(instance_pid)} to be running, but it was stopped at:"
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        FakeProtocol.stop(instance)
+      end
+    end
 
-      assert message =~ ~r/test\/test_server_test\.exs:\d+/
-      assert message =~ "TestServerTest.\"test stop_instance/2 with stopped instance\"/1"
+    test "with stopped instance when stacktrace is truncated by system" do
+      {:ok, instance} = FakeProtocol.start()
+      previous_depth = :erlang.system_flag(:backtrace_depth, 4)
+
+      try do
+        :ok = FakeProtocol.stop(instance)
+      after
+        :erlang.system_flag(:backtrace_depth, previous_depth)
+      end
+
+      assert_raise_at_call RuntimeError,
+                           "expected #{TestServer.format_instance(instance)} to be running, but it was stopped" do
+        FakeProtocol.stop(instance)
+      end
     end
 
     test "with exited instance" do
-      {:ok, instance} = TestServer.start_instance(FakeProtocol, [], fn _instance -> :ok end)
+      {{:ok, instance}, start_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          FakeProtocol.start()
+        end
+
       :ok = delete_instance_entry_on_exit(instance)
       {FakeProtocol, instance_pid} = instance
       monitor = Process.monitor(instance_pid)
 
-      assert Process.exit(instance_pid, {:shutdown, :normal})
-      assert_receive {:DOWN, ^monitor, :process, ^instance_pid, {:shutdown, :normal}}
+      assert Process.exit(instance_pid, :shutdown)
+      assert_receive {:DOWN, ^monitor, :process, ^instance_pid, :shutdown}
 
-      error =
-        assert_raise RuntimeError, fn ->
-          TestServer.stop_instance(instance)
-        end
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it exited
 
-      assert Exception.message(error) =~
-               "expected TestServerTest.FakeProtocol.Instance #{inspect(instance_pid)} to be running, but it exited with reason:\n\nshutdown: :normal"
+                           shutdown
+                           """,
+                           stacktrace: [
+                             ^FakeProtocol.start_stacktrace_entry(),
+                             ^start_stacktrace_entry
+                           ] do
+        FakeProtocol.stop(instance)
+      end
     end
 
     test "with running instance when instance process not alive" do
-      {:ok, instance} = TestServer.start_instance(FakeProtocol, [], fn _instance -> :ok end)
+      {{:ok, instance}, start_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          FakeProtocol.start()
+        end
+
       :ok = delete_instance_entry_on_exit(instance)
       {FakeProtocol, instance_pid} = instance
       manager_pid = Process.whereis(TestServer.InstanceManager)
@@ -501,12 +780,18 @@ defmodule TestServerTest do
         with_suspended_process(manager_pid, fn ->
           task =
             Task.async(fn ->
-              error =
-                assert_raise RuntimeError, fn ->
-                  TestServer.stop_instance(instance)
-                end
+              assert_raise_at_call RuntimeError,
+                                   """
+                                   expected #{TestServer.format_instance(instance)} to be running, but it exited
 
-              {:error, error}
+                                   shutdown
+                                   """,
+                                   stacktrace: [
+                                     ^FakeProtocol.start_stacktrace_entry(),
+                                     ^start_stacktrace_entry
+                                   ] do
+                FakeProtocol.stop(instance)
+              end
             end)
 
           :ok = subscribe_message_inbox(manager_pid)
@@ -520,14 +805,18 @@ defmodule TestServerTest do
           task
         end)
 
-      assert {:error, error} = Task.await(task)
+      assert {exception, _stacktrace} = Task.await(task)
 
-      assert Exception.message(error) =~
-               "expected TestServerTest.FakeProtocol.Instance #{inspect(instance_pid)} to be running, but it exited with reason:\n\nshutdown\n"
+      assert Exception.message(exception) =~
+               "expected #{TestServer.format_instance(instance)} to be running, but it exited"
     end
 
     test "with running instance when exits abnormally" do
-      {:ok, instance} = TestServer.start_instance(FakeProtocol, [], fn _instance -> :ok end)
+      {{:ok, instance}, start_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          FakeProtocol.start()
+        end
+
       :ok = delete_instance_entry_on_exit(instance)
       {FakeProtocol, instance_pid} = instance
       supervisor_pid = Process.whereis(TestServer.InstanceSupervisor)
@@ -537,12 +826,18 @@ defmodule TestServerTest do
         with_suspended_process(supervisor_pid, fn ->
           task =
             Task.async(fn ->
-              error =
-                assert_raise RuntimeError, fn ->
-                  TestServer.stop_instance(instance)
-                end
+              assert_raise_at_call RuntimeError,
+                                   """
+                                   expected #{TestServer.format_instance(instance)} to be running, but it exited
 
-              {:error, error}
+                                   killed
+                                   """,
+                                   stacktrace: [
+                                     ^FakeProtocol.start_stacktrace_entry(),
+                                     ^start_stacktrace_entry
+                                   ] do
+                FakeProtocol.stop(instance)
+              end
             end)
 
           :ok = subscribe_message_inbox(supervisor_pid)
@@ -556,83 +851,48 @@ defmodule TestServerTest do
           task
         end)
 
-      assert {:error, error} = Task.await(task)
+      assert {exception, _stacktrace} = Task.await(task)
 
-      assert Exception.message(error) =~
-               "expected TestServerTest.FakeProtocol.Instance #{inspect(instance_pid)} to be running, but it exited with reason:\n\nkilled\n"
-    end
-
-    test "when test ends" do
-      defmodule StopInstanceTestEndsTest do
-        use ExUnit.Case
-
-        test "succeeds" do
-          {:ok, instance} =
-            TestServer.start_instance(
-              unquote(__MODULE__).FakeProtocol,
-              [],
-              fn instance ->
-                send(__MODULE__, {:verified, instance})
-              end
-            )
-
-          assert TestServer.stop_instance(instance) == :ok
-
-          send(__MODULE__, {:instance, instance})
-        end
-      end
-
-      Process.register(self(), StopInstanceTestEndsTest)
-
-      capture_io(fn ->
-        assert %{failures: 0} = ExUnit.run()
-      end)
-
-      assert_received {:instance, {FakeProtocol, instance_pid} = instance}
-      refute_received {:verified, ^instance}
-      assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
-      refute Process.alive?(instance_pid)
+      assert Exception.message(exception) =~
+               "expected #{TestServer.format_instance(instance)} to be running, but it exited"
     end
   end
 
-  describe "validate_port!/1" do
+  describe "validate_port!/2" do
     test "with invalid `:port` option" do
       assert_raise ArgumentError,
                    "expected :port to be an integer from 0 to 65535, got: :invalid",
-                   fn ->
-                     TestServer.validate_port!(port: :invalid)
-                   end
+                   fn -> TestServer.validate_port!([port: :invalid], current_stacktrace()) end
 
       assert_raise ArgumentError,
                    "expected :port to be an integer from 0 to 65535, got: 65536",
-                   fn ->
-                     TestServer.validate_port!(port: 65_536)
-                   end
+                   fn -> TestServer.validate_port!([port: 65_536], current_stacktrace()) end
     end
 
     test "with missing `:port` option" do
-      assert TestServer.validate_port!([]) == 0
+      assert TestServer.validate_port!([], current_stacktrace()) == 0
     end
 
     test "with `:port` option" do
-      assert TestServer.validate_port!(port: 4040) == 4040
+      assert TestServer.validate_port!([port: 4040], current_stacktrace()) == 4040
     end
   end
 
-  describe "validate_ip!/1" do
+  describe "validate_ip!/2" do
     test "with invalid `:ipfamily` option" do
       assert_raise ArgumentError,
                    "expected :ipfamily to be one of :inet or :inet6, got: :invalid",
-                   fn ->
-                     TestServer.validate_ip!(ipfamily: :invalid)
-                   end
+                   fn -> TestServer.validate_ip!([ipfamily: :invalid], current_stacktrace()) end
     end
 
     test "with `ipfamily: :inet6` and invalid `:ip` option" do
       assert_raise ArgumentError,
                    "expected :ip to be an IPv6 tuple, got: {127, 0, 0, 1}",
                    fn ->
-                     TestServer.validate_ip!(ip: {127, 0, 0, 1}, ipfamily: :inet6)
+                     TestServer.validate_ip!(
+                       [ip: {127, 0, 0, 1}, ipfamily: :inet6],
+                       current_stacktrace()
+                     )
                    end
     end
 
@@ -641,8 +901,8 @@ defmodule TestServerTest do
                    "expected :ip to be an IPv4 tuple, got: {0, 0, 0, 0, 0, 0, 0, 1}",
                    fn ->
                      TestServer.validate_ip!(
-                       ip: {0, 0, 0, 0, 0, 0, 0, 1},
-                       ipfamily: :inet
+                       [ip: {0, 0, 0, 0, 0, 0, 0, 1}, ipfamily: :inet],
+                       current_stacktrace()
                      )
                    end
     end
@@ -650,28 +910,33 @@ defmodule TestServerTest do
     test "with invalid `:ip` option" do
       assert_raise ArgumentError,
                    "expected :ip to be an IP tuple, :any, or :loopback, got: :invalid",
-                   fn ->
-                     TestServer.validate_ip!(ip: :invalid)
-                   end
+                   fn -> TestServer.validate_ip!([ip: :invalid], current_stacktrace()) end
     end
 
     test "with no options" do
-      assert TestServer.validate_ip!([]) == {:inet, :loopback}
+      assert TestServer.validate_ip!([], current_stacktrace()) == {:inet, :loopback}
     end
 
     test "with `:ipfamily` option" do
-      assert TestServer.validate_ip!(ipfamily: :inet6) == {:inet6, :loopback}
-      assert TestServer.validate_ip!(ipfamily: :inet) == {:inet, :loopback}
+      assert TestServer.validate_ip!([ipfamily: :inet6], current_stacktrace()) ==
+               {:inet6, :loopback}
 
-      assert TestServer.validate_ip!(ipfamily: :inet6, ip: {0, 0, 0, 0, 0, 0, 0, 1}) ==
+      assert TestServer.validate_ip!([ipfamily: :inet], current_stacktrace()) ==
+               {:inet, :loopback}
+
+      assert TestServer.validate_ip!(
+               [ipfamily: :inet6, ip: {0, 0, 0, 0, 0, 0, 0, 1}],
+               current_stacktrace()
+             ) ==
                {:inet6, {0, 0, 0, 0, 0, 0, 0, 1}}
 
-      assert TestServer.validate_ip!(ipfamily: :inet, ip: {127, 0, 0, 1}) ==
+      assert TestServer.validate_ip!([ipfamily: :inet, ip: {127, 0, 0, 1}], current_stacktrace()) ==
                {:inet, {127, 0, 0, 1}}
     end
 
     test "with `:ip` option" do
-      assert TestServer.validate_ip!(ip: {127, 0, 0, 1}) == {:inet, {127, 0, 0, 1}}
+      assert TestServer.validate_ip!([ip: {127, 0, 0, 1}], current_stacktrace()) ==
+               {:inet, {127, 0, 0, 1}}
     end
   end
 
@@ -690,49 +955,58 @@ defmodule TestServerTest do
     end
 
     test "with invalid `:host` option" do
-      assert_raise ArgumentError, "expected :host to be a binary, got: :invalid", fn ->
-        TestServer.add_host(host: :invalid)
-      end
+      assert_raise ArgumentError,
+                   "expected :host to be a binary, got: :invalid",
+                   fn -> TestServer.add_host([host: :invalid], current_stacktrace()) end
 
-      assert_raise ArgumentError, "expected :host to be a binary, got: nil", fn ->
-        TestServer.add_host(host: nil)
-      end
+      assert_raise ArgumentError,
+                   "expected :host to be a binary, got: nil",
+                   fn -> TestServer.add_host([host: nil], current_stacktrace()) end
 
-      assert_raise UnicodeConversionError, "incomplete encoding starting at <<225>>", fn ->
-        TestServer.add_host(host: <<225>>)
-      end
+      assert_raise UnicodeConversionError,
+                   "incomplete encoding starting at <<225>>",
+                   fn -> TestServer.add_host([host: <<225>>], current_stacktrace()) end
     end
 
     test "with no `:host` option" do
-      assert TestServer.add_host([]) == "localhost"
+      assert TestServer.add_host([], current_stacktrace()) == "localhost"
     end
 
     test "with `host: \"localhost\"` option" do
-      assert TestServer.add_host(host: "localhost") == "localhost"
-      assert TestServer.add_host(host: "localhost", ip: {127, 0, 0, 1}) == "localhost"
-      assert TestServer.add_host(host: "localhost", ip: {0, 0, 0, 0, 0, 0, 0, 1}) == "localhost"
+      assert TestServer.add_host([host: "localhost"], current_stacktrace()) == "localhost"
+
+      assert TestServer.add_host([host: "localhost", ip: {127, 0, 0, 1}], current_stacktrace()) ==
+               "localhost"
+
+      assert TestServer.add_host(
+               [host: "localhost", ip: {0, 0, 0, 0, 0, 0, 0, 1}],
+               current_stacktrace()
+             ) ==
+               "localhost"
     end
 
     test "with `:host` option with existing host with different IP" do
       lookup = :inet_db.res_option(:lookup)
 
       assert_raise ArgumentError,
-                   ~r/expected :host not to resolve to an IP address, got: \[{127, 0, 0, 1}\]/,
+                   "expected :host not to resolve to an IP address, got: [{127, 0, 0, 1}]",
                    fn ->
-                     TestServer.add_host(host: "localhost", ip: {127, 0, 0, 2})
+                     TestServer.add_host(
+                       [host: "localhost", ip: {127, 0, 0, 2}],
+                       current_stacktrace()
+                     )
                    end
 
       assert :inet_db.res_option(:lookup) == lookup
     end
 
     test "with `:host` option with existing host in registrations with different IP" do
-      assert TestServer.add_host(host: "example.test", ip: {127, 0, 0, 2}) == "example.test"
+      assert TestServer.add_host([host: "example.test", ip: {127, 0, 0, 2}], current_stacktrace()) ==
+               "example.test"
 
       assert_raise ArgumentError,
-                   ~r/expected :host not to resolve to an IP address, got: \[{127, 0, 0, 2}\]/,
-                   fn ->
-                     TestServer.add_host(host: "EXAMPLE.test")
-                   end
+                   "expected :host not to resolve to an IP address, got: [{127, 0, 0, 2}]",
+                   fn -> TestServer.add_host([host: "EXAMPLE.test"], current_stacktrace()) end
     end
 
     test "with `:host` option with existing hosts in :inet_db :file with different IP" do
@@ -744,14 +1018,12 @@ defmodule TestServerTest do
       end)
 
       assert_raise ArgumentError,
-                   ~r/expected :host not to resolve to an IP address, got: \[{127, 0, 0, 2}\]/,
-                   fn ->
-                     TestServer.add_host(host: "EXISTING.test")
-                   end
+                   "expected :host not to resolve to an IP address, got: [{127, 0, 0, 2}]",
+                   fn -> TestServer.add_host([host: "EXISTING.test"], current_stacktrace()) end
     end
 
     test "with `:host` option" do
-      assert TestServer.add_host(host: "example.test") == "example.test"
+      assert TestServer.add_host([host: "example.test"], current_stacktrace()) == "example.test"
 
       assert {:ok, {_, _, _, _, _, [{127, 0, 0, 1}]}} =
                :inet.gethostbyname(~c"example.test", :inet)
@@ -759,8 +1031,12 @@ defmodule TestServerTest do
       assert :inet.gethostbyname(~c"example.test", :inet6) == {:error, :nxdomain}
     end
 
+    # This test sometimes takes a very long time to complete, even after changing the hosts to be unique
+    #  test add_host/2 with `:host` option and `ipfamily: :inet6` (TestServerTest) (8001.2ms) [test/test_server_test.exs:887]
     test "with `:host` option and `ipfamily: :inet6`" do
-      assert TestServer.add_host(host: "example.test", ipfamily: :inet6) == "example.test"
+      assert TestServer.add_host([host: "example.test", ipfamily: :inet6], current_stacktrace()) ==
+               "example.test"
+
       assert :inet.gethostbyname(~c"example.test", :inet) == {:error, :nxdomain}
 
       assert {:ok, {_, _, _, _, _, [{0, 0, 0, 0, 0, 0, 0, 1}]}} =
@@ -770,15 +1046,19 @@ defmodule TestServerTest do
     test "with `:host` option and `:ip` option" do
       private_inet_ip = Application.fetch_env!(:test_server, :private_inet_ip)
 
-      assert TestServer.add_host(host: "example.test", ip: private_inet_ip) == "example.test"
+      assert TestServer.add_host(
+               [host: "example.test", ip: private_inet_ip],
+               current_stacktrace()
+             ) ==
+               "example.test"
 
       assert {:ok, {_, _, _, _, _, [^private_inet_ip]}} =
                :inet.gethostbyname(~c"example.test", :inet)
     end
 
     test "with `:host` option with existing host with same IP in registrations" do
-      assert TestServer.add_host(host: "example.test") == "example.test"
-      assert TestServer.add_host(host: "example.test") == "example.test"
+      assert TestServer.add_host([host: "example.test"], current_stacktrace()) == "example.test"
+      assert TestServer.add_host([host: "example.test"], current_stacktrace()) == "example.test"
     end
 
     test "with `:host` option with existing hosts with same IP in :inet_db" do
@@ -790,7 +1070,7 @@ defmodule TestServerTest do
         assert :inet_db.del_host({127, 0, 0, 1}) == :ok
       end)
 
-      assert TestServer.add_host(host: "example.test") == "example.test"
+      assert TestServer.add_host([host: "example.test"], current_stacktrace()) == "example.test"
 
       assert {:ok, {_, _, _, _, _, [{127, 0, 0, 1}]}} =
                :inet.gethostbyname(~c"example.test", :inet)
@@ -799,10 +1079,22 @@ defmodule TestServerTest do
     test "with `:host` option with multiple processes", %{test_pid: test_pid} do
       {:ok, task_1} =
         Task.start_link(fn ->
-          assert TestServer.add_host(host: "example.test") == "example.test"
-          assert TestServer.add_host(host: "example.test", ipfamily: :inet6) == "example.test"
-          assert TestServer.add_host(host: "task1.test") == "task1.test"
-          assert TestServer.add_host(host: "otherip.test", ip: {127, 0, 0, 2}) == "otherip.test"
+          assert TestServer.add_host([host: "example.test"], current_stacktrace()) ==
+                   "example.test"
+
+          assert TestServer.add_host(
+                   [host: "example.test", ipfamily: :inet6],
+                   current_stacktrace()
+                 ) ==
+                   "example.test"
+
+          assert TestServer.add_host([host: "task1.test"], current_stacktrace()) == "task1.test"
+
+          assert TestServer.add_host(
+                   [host: "otherip.test", ip: {127, 0, 0, 2}],
+                   current_stacktrace()
+                 ) ==
+                   "otherip.test"
 
           send(test_pid, {:done, self()})
 
@@ -811,8 +1103,10 @@ defmodule TestServerTest do
 
       {:ok, task_2} =
         Task.start_link(fn ->
-          assert TestServer.add_host(host: "example.test") == "example.test"
-          assert TestServer.add_host(host: "task2.test") == "task2.test"
+          assert TestServer.add_host([host: "example.test"], current_stacktrace()) ==
+                   "example.test"
+
+          assert TestServer.add_host([host: "task2.test"], current_stacktrace()) == "task2.test"
 
           send(test_pid, {:done, self()})
 
@@ -846,7 +1140,8 @@ defmodule TestServerTest do
     test "with `:host` option when there is a dead process", %{test_pid: test_pid} do
       {:ok, task_pid} =
         Task.start(fn ->
-          assert TestServer.add_host(host: "example.test") == "example.test"
+          assert TestServer.add_host([host: "example.test"], current_stacktrace()) ==
+                   "example.test"
 
           send(test_pid, {:done, self()})
 
@@ -860,7 +1155,9 @@ defmodule TestServerTest do
       assert Process.exit(task_pid, :kill)
       assert_receive {:DOWN, ^monitor, :process, ^task_pid, _reason}
 
-      assert TestServer.add_host(host: "otherhost.test") == "otherhost.test"
+      assert TestServer.add_host([host: "otherhost.test"], current_stacktrace()) ==
+               "otherhost.test"
+
       assert :inet.getaddrs(~c"example.test", :inet) == {:error, :nxdomain}
     end
 
@@ -870,8 +1167,10 @@ defmodule TestServerTest do
       :ok = :inet_db.add_host(ip, aliases)
       on_exit(fn -> :ok = :inet_db.del_host(ip) end)
 
-      assert TestServer.add_host(host: "EXISTING.test", ip: ip) == "EXISTING.test"
-      assert TestServer.add_host(host: "example.test") == "example.test"
+      assert TestServer.add_host([host: "EXISTING.test", ip: ip], current_stacktrace()) ==
+               "EXISTING.test"
+
+      assert TestServer.add_host([host: "example.test"], current_stacktrace()) == "example.test"
       assert :inet_db.res_option(:lookup) == [:file, :native]
       assert {ip, aliases} in inet_db_hosts()
 
@@ -893,9 +1192,12 @@ defmodule TestServerTest do
 
   # Prevents the normal TestServer on_exit callback from running by overriding
   # it
-  defp delete_instance_entry_on_exit(instance) do
+  def delete_instance_entry_on_exit(instance) do
     ExUnit.Callbacks.on_exit({TestServer, instance}, fn ->
-      TestServer.InstanceManager.delete_instance_entry(instance)
+      case TestServer.InstanceManager.delete_instance_entry(instance) do
+        {:ok, _entry} -> :ok
+        {:error, :not_found} -> {:error, :not_found}
+      end
     end)
   end
 
@@ -938,6 +1240,13 @@ defmodule TestServerTest do
       false ->
         exit(:normal)
     end
+  end
+
+  defp current_stacktrace do
+    {:current_stacktrace, [{Process, :info, _, _}, _ | stacktrace]} =
+      Process.info(self(), :current_stacktrace)
+
+    stacktrace
   end
 
   defp assert_inet_db_lookup_reset(attempts \\ 10)

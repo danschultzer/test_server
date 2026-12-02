@@ -10,7 +10,7 @@ Add request expectations with `TestServer.HTTP.handle/1`:
 
 ```elixir
 test "fetch/1" do
-  # The test server will autostart the current test server if not already running
+  # The test server will automatically start a test server if none is running
   TestServer.HTTP.handle("/path", method: :get)
 
   assert HTTPClient.fetch(TestServer.HTTP.url("/path")) == {:ok, "HTTP/1.1"}

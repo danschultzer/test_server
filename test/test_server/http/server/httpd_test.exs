@@ -303,9 +303,9 @@ defmodule TestServer.HTTP.Server.HttpdTest do
     test "with `offset` < 0", %{path: path} do
       TestServer.HTTP.handle(
         to: fn conn ->
-          assert_raise ArgumentError, ~r/expected offset to be 0 or greater/, fn ->
-            Plug.Conn.send_file(conn, 200, path, -1)
-          end
+          assert_raise ArgumentError,
+                       "expected offset to be 0 or greater",
+                       fn -> Plug.Conn.send_file(conn, 200, path, -1) end
 
           Plug.Conn.send_resp(conn, 200, "")
         end
@@ -318,10 +318,8 @@ defmodule TestServer.HTTP.Server.HttpdTest do
       TestServer.HTTP.handle(
         to: fn conn ->
           assert_raise ArgumentError,
-                       ~r/expected offset to be content size or less/,
-                       fn ->
-                         Plug.Conn.send_file(conn, 200, path, byte_size(content) + 1)
-                       end
+                       "expected offset to be content size or less",
+                       fn -> Plug.Conn.send_file(conn, 200, path, byte_size(content) + 1) end
 
           Plug.Conn.send_resp(conn, 200, "")
         end
@@ -376,7 +374,7 @@ defmodule TestServer.HTTP.Server.HttpdTest do
       TestServer.HTTP.handle(
         to: fn conn ->
           assert_raise ArgumentError,
-                       ~r/expected length to be content size - offset or less/,
+                       "expected length to be content size - offset or less",
                        fn ->
                          Plug.Conn.send_file(conn, 200, path, 10, byte_size(content) - 9)
                        end

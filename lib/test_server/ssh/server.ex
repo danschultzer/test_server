@@ -4,12 +4,13 @@ defmodule TestServer.SSH.Server do
   alias TestServer.SSH.Channel
 
   @doc false
-  @spec start(TestServer.instance(), keyword()) :: {:ok, keyword()} | {:error, term()}
-  def start(instance, options) do
-    port = TestServer.validate_port!(options)
-    {ipfamily, ip} = TestServer.validate_ip!(options)
+  @spec start(TestServer.instance(), keyword(), TestServer.stacktrace()) ::
+          {:ok, keyword()} | {:error, term()}
+  def start(instance, options, caller_stacktrace) do
+    port = TestServer.validate_port!(options, caller_stacktrace)
+    {ipfamily, ip} = TestServer.validate_ip!(options, caller_stacktrace)
     options = Keyword.merge(options, ipfamily: ipfamily, ip: ip)
-    {host_keys, daemon_options} = daemon_options(instance, options)
+    {host_keys, daemon_options} = daemon_options(instance, options, caller_stacktrace)
 
     case :ssh.daemon(port, daemon_options) do
       {:ok, daemon_pid} ->
@@ -34,7 +35,7 @@ defmodule TestServer.SSH.Server do
     end
   end
 
-  defp daemon_options(instance, options) do
+  defp daemon_options(instance, options, stacktrace) do
     tmp_dir = to_charlist(System.tmp_dir!())
 
     {daemon_atoms, daemon_options} =
@@ -43,20 +44,10 @@ defmodule TestServer.SSH.Server do
       |> TestServer.split_atom_options_with_ipfamily(options)
 
     {log_level, daemon_options} = Keyword.pop(daemon_options, :log_level, :warning)
-
-    TestServer.validate_log_level!(log_level)
-
-    {host_keys_fn, host_keys} =
-      case host_keys(options) do
-        key_fun when is_function(key_fun, 2) -> {key_fun, :none}
-        host_keys when is_list(host_keys) -> {&default_host_key/2, to_host_key_maps(host_keys)}
-      end
-
-    {auth_key_fn, auth_keys} =
-      case Keyword.get(options, :auth_keys, []) do
-        key_fun when is_function(key_fun, 3) -> {key_fun, []}
-        auth_keys when is_list(auth_keys) -> {&default_is_auth_key/3, auth_keys}
-      end
+    :ok = TestServer.validate_log_level!(log_level, stacktrace)
+    {host_keys_fn, host_keys} = validate_host_keys!(options, stacktrace)
+    {auth_key_fn, auth_keys} = validate_auth_key!(options, stacktrace)
+    user_passwords = validate_user_passwords!(options, stacktrace)
 
     key_cb =
       {
@@ -81,7 +72,12 @@ defmodule TestServer.SSH.Server do
     daemon_options =
       options
       |> Keyword.take([:no_auth_needed, :user_passwords])
-      |> normalize_user_passwords()
+      |> then(fn options ->
+        case user_passwords do
+          nil -> options
+          user_passwords -> Keyword.put(options, :user_passwords, user_passwords)
+        end
+      end)
       |> Keyword.put_new(
         :no_auth_needed,
         not Keyword.has_key?(options, :auth_keys) and
@@ -95,7 +91,7 @@ defmodule TestServer.SSH.Server do
         parallel_login: true
       )
       |> Keyword.merge(daemon_options)
-      |> put_subsystems(instance, options)
+      |> put_subsystems(instance, options, stacktrace)
 
     daemon_options =
       options
@@ -106,6 +102,53 @@ defmodule TestServer.SSH.Server do
       end)
 
     {host_keys, daemon_options}
+  end
+
+  defp validate_host_keys!(options, stacktrace) do
+    case host_keys(options) do
+      key_fun when is_function(key_fun, 2) ->
+        {key_fun, :function}
+
+      host_keys when is_list(host_keys) ->
+        {&default_host_key/2, to_host_key_maps(host_keys, stacktrace)}
+
+      other ->
+        message = "expected :host_keys to be a 2-arity function or a list, got: #{inspect(other)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
+    end
+  end
+
+  defp validate_auth_key!(options, stacktrace) do
+    case Keyword.get(options, :auth_keys, []) do
+      key_fun when is_function(key_fun, 3) ->
+        {key_fun, []}
+
+      auth_keys when is_list(auth_keys) ->
+        {&default_is_auth_key/3, auth_keys}
+
+      other ->
+        message = "expected :auth_keys to be a 3-arity function or a list, got: #{inspect(other)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
+    end
+  end
+
+  defp validate_user_passwords!(options, stacktrace) do
+    case Keyword.fetch(options, :user_passwords) do
+      {:ok, user_passwords} when is_list(user_passwords) ->
+        Enum.map(options[:user_passwords], fn {user, pass} ->
+          {to_charlist(user), to_charlist(pass)}
+        end)
+
+      {:ok, user_passwords} ->
+        message = "expected :user_passwords to be a list, got: #{inspect(user_passwords)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
+
+      :error ->
+        nil
+    end
   end
 
   defp host_keys(options) do
@@ -141,7 +184,7 @@ defmodule TestServer.SSH.Server do
     end
   end
 
-  defp to_host_key_maps(host_keys) do
+  defp to_host_key_maps(host_keys, stacktrace) do
     Enum.map(host_keys, fn
       {:RSAPrivateKey, _, mod, exp, _, _, _, _, _, _, _} = host_key ->
         fingerprint = :ssh.hostkey_fingerprint({:RSAPublicKey, mod, exp})
@@ -163,8 +206,9 @@ defmodule TestServer.SSH.Server do
         }
 
       other ->
-        raise ArgumentError,
-              "expected :host_keys to contain supported private keys, got: #{inspect(other)}"
+        message = "expected :host_keys to contain supported private keys, got: #{inspect(other)}"
+
+        reraise ArgumentError.exception(message), stacktrace
     end)
   end
 
@@ -192,26 +236,10 @@ defmodule TestServer.SSH.Server do
     end)
   end
 
-  defp normalize_user_passwords(options) do
-    case Keyword.has_key?(options, :user_passwords) do
-      true ->
-        Keyword.put(
-          options,
-          :user_passwords,
-          Enum.map(options[:user_passwords], fn {user, pass} ->
-            {to_charlist(user), to_charlist(pass)}
-          end)
-        )
-
-      false ->
-        options
-    end
-  end
-
-  defp put_subsystems(daemon_options, instance, options) do
+  defp put_subsystems(daemon_options, instance, options, stacktrace) do
     subsystems = Keyword.get(options, :subsystems, [])
 
-    validate_subsystems!(subsystems)
+    validate_subsystems!(subsystems, stacktrace)
 
     subsystems
     |> Enum.map(fn name ->
@@ -226,19 +254,22 @@ defmodule TestServer.SSH.Server do
     end
   end
 
-  defp validate_subsystems!(subsystems) when is_list(subsystems) do
+  defp validate_subsystems!(subsystems, stacktrace) when is_list(subsystems) do
     case Enum.all?(subsystems, &(is_binary(&1) and &1 != "")) do
       true ->
         :ok
 
       false ->
-        raise ArgumentError,
-              "expected :subsystems to be a list of non-empty strings, got: #{inspect(subsystems)}"
+        message =
+          "expected :subsystems to be a list of non-empty strings, got: #{inspect(subsystems)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
     end
   end
 
-  defp validate_subsystems!(subsystems) do
-    raise ArgumentError, "expected :subsystems to be a list, got: #{inspect(subsystems)}"
+  defp validate_subsystems!(subsystems, stacktrace) do
+    message = "expected :subsystems to be a list, got: #{inspect(subsystems)}"
+    reraise ArgumentError.exception(message: message), stacktrace
   end
 
   @ssh_log_filter __MODULE__

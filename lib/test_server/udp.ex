@@ -29,9 +29,14 @@ defmodule TestServer.UDP do
   """
   @spec start!(keyword()) :: TestServer.instance()
   def start!(options \\ []) do
+    caller_stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+
     case start(options) do
-      {:ok, instance} -> instance
-      {:error, reason} -> TestServer.raise_start_failure!(__MODULE__, options, reason)
+      {:ok, instance} ->
+        instance
+
+      {:error, reason} ->
+        TestServer.raise_start_failure!(__MODULE__, options, reason, caller_stacktrace)
     end
   end
 
@@ -43,6 +48,9 @@ defmodule TestServer.UDP do
 
   ## Options
 
+    * `:transport` - the supported socket transport, either `:udp` or `:dtls`.
+      Defaults to `:udp`;
+
     * `:port`      - integer of port number. Defaults to `0` which selects a
       random port;
 
@@ -52,9 +60,6 @@ defmodule TestServer.UDP do
     * `:ipfamily`  - the IP address type to use, either `:inet` or `:inet6`. IP
       address type in `:listen` option takes precedence. Defaults to `:inet6`
       if `:ip` is IPv6 format, otherwise `:inet`;
-
-    * `:transport` - the supported socket transport, either `:udp` or `:dtls`.
-      Defaults to `:udp`;
 
     * `:tls`       - options for DTLS configuration passed directly to
       `:ssl.listen/2`. When `transport: :dtls` defaults to
@@ -80,25 +85,34 @@ defmodule TestServer.UDP do
   """
   @spec start(keyword()) :: {:ok, TestServer.instance()} | {:error, term()}
   def start(options \\ []) do
-    Keyword.validate!(options, [
-      :port,
-      :ip,
-      :transport,
-      :tls,
-      :ipfamily,
-      :listen,
-      :log
-    ])
+    stacktrace = TestServer.capture_stacktrace()
+    caller_stacktrace = TestServer.filter_protocol_stacktrace(stacktrace, __MODULE__)
 
-    TestServer.start_instance(__MODULE__, options, &verify_instance!/1)
+    TestServer.validate_options!(
+      options,
+      [
+        :transport,
+        :port,
+        :ip,
+        :ipfamily,
+        :tls,
+        :listen,
+        :log
+      ],
+      caller_stacktrace
+    )
+
+    TestServer.start_instance(__MODULE__, stacktrace, options, &verify_instance!/1)
   end
 
   defp verify_instance!(instance) do
-    verify_handlers!(instance)
-    verify_peers!(instance)
+    start_stacktrace = instance |> Instance.options() |> Keyword.fetch!(:stacktrace)
+
+    verify_handlers!(instance, start_stacktrace)
+    verify_peers!(instance, start_stacktrace)
   end
 
-  defp verify_handlers!(instance) do
+  defp verify_handlers!(instance, start_stacktrace) do
     instance
     |> Instance.handlers()
     |> Enum.reject(& &1.suspended)
@@ -107,15 +121,18 @@ defmodule TestServer.UDP do
         :ok
 
       active_handlers ->
-        raise """
-        expected #{TestServer.format_instance(instance)} to receive data for these handlers before the test ended:
+        reraise RuntimeError.exception("""
+                expected to receive data before the test ended
 
-        #{Instance.format_handlers(active_handlers)}
-        """
+                The following handlers are active:
+
+                #{Instance.format_handlers(active_handlers)}
+                """),
+                start_stacktrace
     end
   end
 
-  defp verify_peers!(instance) do
+  defp verify_peers!(instance, start_stacktrace) do
     instance
     |> Instance.peers()
     |> Enum.filter(&is_nil(&1.owner))
@@ -124,11 +141,12 @@ defmodule TestServer.UDP do
         :ok
 
       unused_peers ->
-        raise """
-        expected all peers on #{TestServer.format_instance(instance)} to be used, but some were not:
+        reraise RuntimeError.exception("""
+                expected all peers to be used before the test ended
 
-        #{Instance.format_peers(unused_peers)}
-        """
+                #{Instance.format_peers(unused_peers)}
+                """),
+                start_stacktrace
     end
   end
 
@@ -149,7 +167,12 @@ defmodule TestServer.UDP do
       assert {:error, _reason} = UDPClient.receive_data(socket)
   """
   @spec stop() :: :ok
-  def stop, do: stop(TestServer.fetch_protocol_instance!(__MODULE__))
+  def stop do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.fetch_protocol_instance!(__MODULE__, {:stop, 1}, stacktrace)
+
+    stop(instance)
+  end
 
   @doc """
   Shuts down a test server UDP instance.
@@ -158,11 +181,12 @@ defmodule TestServer.UDP do
   """
   @spec stop(TestServer.instance()) :: :ok
   def stop({__MODULE__, _instance_pid} = instance) do
-    :ok = TestServer.assert_instance_alive!(instance)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    _entry_ = TestServer.assert_instance_alive!(instance, stacktrace)
     receiver_pid = instance |> Instance.options() |> Keyword.fetch!(:receiver)
     monitor = Process.monitor(receiver_pid)
 
-    TestServer.stop_instance(instance)
+    TestServer.stop_instance(instance, stacktrace)
 
     receive do
       {:DOWN, ^monitor, :process, ^receiver_pid, _reason} -> :ok
@@ -192,8 +216,12 @@ defmodule TestServer.UDP do
       assert TestServer.UDP.address(host: "example.test") == {"example.test", 4040}
   """
   @spec address(keyword() | TestServer.instance()) :: {binary(), TestServer.port_number()}
-  def address(options) when is_list(options),
-    do: address(TestServer.fetch_protocol_instance!(__MODULE__), options)
+  def address(options) when is_list(options) do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.fetch_protocol_instance!(__MODULE__, {:address, 2}, stacktrace)
+
+    address(instance, options)
+  end
 
   def address({__MODULE__, _instance_pid} = instance), do: address(instance, [])
 
@@ -204,8 +232,9 @@ defmodule TestServer.UDP do
   """
   @spec address(TestServer.instance(), keyword()) :: {binary(), TestServer.port_number()}
   def address({__MODULE__, _instance_pid} = instance, options) when is_list(options) do
-    Keyword.validate!(options, [:host])
-    TestServer.assert_instance_alive!(instance)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    options = TestServer.validate_options!(options, [:host], stacktrace)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
 
     options =
       instance
@@ -214,7 +243,7 @@ defmodule TestServer.UDP do
       |> Keyword.merge(options)
 
     port = Keyword.fetch!(options, :port)
-    host = TestServer.add_host(options)
+    host = TestServer.add_host(options, stacktrace)
 
     {host, port}
   end
@@ -234,7 +263,12 @@ defmodule TestServer.UDP do
       assert DTLSClient.receive_data(socket) == {:ok, "ping"}
   """
   @spec cacerts() :: TestServer.cacerts()
-  def cacerts, do: cacerts(TestServer.fetch_protocol_instance!(__MODULE__))
+  def cacerts do
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.fetch_protocol_instance!(__MODULE__, {:cacerts, 1}, stacktrace)
+
+    cacerts(instance)
+  end
 
   @doc """
   Fetches the generated CA certificates for a test server instance.
@@ -243,16 +277,22 @@ defmodule TestServer.UDP do
   """
   @spec cacerts(TestServer.instance()) :: TestServer.cacerts()
   def cacerts({__MODULE__, _instance_pid} = instance) do
-    TestServer.assert_instance_alive!(instance)
-
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
     options = Instance.options(instance)
 
     cond do
       options[:transport] != :dtls ->
-        raise "expected #{TestServer.format_instance(instance)} to be running with [transport: :dtls] option"
+        message =
+          "expected #{TestServer.format_instance(instance)} to be running with [transport: :dtls] option"
+
+        reraise RuntimeError.exception(message), stacktrace
 
       not Keyword.has_key?(options, :cacerts) ->
-        raise "expected #{TestServer.format_instance(instance)} not to be running with [tls: [cacerts: ...]] option"
+        message =
+          "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with `[tls: ...]` options containing custom TLS key"
+
+        reraise RuntimeError.exception(message), stacktrace
 
       true ->
         Keyword.fetch!(options, :cacerts)
@@ -282,7 +322,8 @@ defmodule TestServer.UDP do
   """
   @spec peer() :: peer()
   def peer do
-    instance = TestServer.autostart_instance(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.get_or_start_current_instance(__MODULE__, {:peer, 2}, stacktrace)
 
     peer(instance)
   end
@@ -294,9 +335,8 @@ defmodule TestServer.UDP do
   """
   @spec peer(TestServer.instance()) :: peer()
   def peer({__MODULE__, _instance_pid} = instance) do
-    TestServer.assert_instance_alive!(instance)
-
-    [_first_module_entry | stacktrace] = TestServer.pruned_stacktrace(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
     {:ok, peer} = Instance.register(instance, {:peer, stacktrace})
 
     {instance, peer.ref}
@@ -339,7 +379,8 @@ defmodule TestServer.UDP do
   """
   @spec handle(keyword()) :: :ok
   def handle(options) when is_list(options) do
-    instance = TestServer.autostart_instance(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    instance = TestServer.get_or_start_current_instance(__MODULE__, {:handle, 2}, stacktrace)
 
     peer =
       case Instance.peers(instance) do
@@ -349,8 +390,19 @@ defmodule TestServer.UDP do
         [] ->
           peer(instance)
 
-        _multiple_peers ->
-          raise "expected exactly one peer to be available, but got multiple peers; pass the peer to TestServer.UDP.handle/2"
+        peers ->
+          message =
+            """
+            expected exactly one peer to be registered, got #{length(peers)}
+
+            Pass the peer to TestServer.UDP.handle/2 when registering multiple peers.
+
+            The following peers are registered:
+
+            #{Instance.format_peers(peers)}
+            """
+
+          reraise RuntimeError.exception(message), stacktrace
       end
 
     handle(peer, options)
@@ -367,22 +419,24 @@ defmodule TestServer.UDP do
   @spec handle(peer(), keyword()) :: :ok
   def handle({{__MODULE__, _instance_pid} = instance, peer_ref} = _peer, options)
       when is_list(options) do
-    Keyword.validate!(options, [:match, :to])
-    TestServer.assert_instance_alive!(instance)
-
-    [_first_module_entry | stacktrace] = TestServer.pruned_stacktrace(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    options = TestServer.validate_options!(options, [:match, :to], stacktrace)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
     options = Keyword.put_new(options, :to, &default_handler/2)
 
     case Instance.register(instance, {:handle, peer_ref, options, stacktrace}) do
       {:ok, _handler} -> :ok
-      {:error, :not_found} -> raise_peer_not_found!(instance, peer_ref)
+      {:error, :not_found} -> raise_peer_not_found!(instance, peer_ref, stacktrace)
     end
   end
 
   defp default_handler(data, state), do: {:reply, data, state}
 
-  defp raise_peer_not_found!(instance, peer_ref) do
-    raise "expected #{TestServer.format_instance(instance)} to have a peer registered under #{inspect(peer_ref)}"
+  defp raise_peer_not_found!(instance, peer_ref, stacktrace) do
+    message =
+      "expected #{TestServer.format_instance(instance)} to have a peer registered under #{inspect(peer_ref)}"
+
+    reraise RuntimeError.exception(message), stacktrace
   end
 
   @doc "Equivalent to `send/2` with empty options."
@@ -420,35 +474,38 @@ defmodule TestServer.UDP do
   @spec send(peer(), keyword()) :: :ok
   def send({{__MODULE__, _instance_pid} = instance, peer_ref} = _peer, options)
       when is_list(options) do
-    Keyword.validate!(options, [:to, :timeout])
-    TestServer.assert_instance_alive!(instance)
-
-    [_first_module_entry | stacktrace] = TestServer.pruned_stacktrace(__MODULE__)
+    stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
+    options = TestServer.validate_options!(options, [:to, :timeout], stacktrace)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
     options = Keyword.put_new(options, :to, &default_send/1)
 
-    case Instance.register(instance, {:send, peer_ref, options}) do
+    case Instance.register(instance, {:send, peer_ref, options, stacktrace}) do
       {:ok, owner_pid} ->
         Kernel.send(owner_pid, {:send, {options, stacktrace}})
 
         :ok
 
       {:error, :not_found} ->
-        raise_peer_not_found!(instance, peer_ref)
+        raise_peer_not_found!(instance, peer_ref, stacktrace)
 
       {:error, :enotconn} ->
         raise_send_error!(
           instance,
-          "no client has sent a datagram or established a DTLS connection"
+          "no client has sent a datagram or established a DTLS connection",
+          stacktrace
         )
 
       {:error, :closed} ->
-        raise_send_error!(instance, "the client has disconnected")
+        raise_send_error!(instance, "the client has disconnected", stacktrace)
     end
   end
 
   defp default_send(state), do: {:reply, "ping", state}
 
-  defp raise_send_error!(instance, reason) do
-    raise "cannot send to peer on #{TestServer.format_instance(instance)} because #{reason}"
+  defp raise_send_error!(instance, reason, stacktrace) do
+    reraise RuntimeError.exception(
+              "cannot send to peer on #{TestServer.format_instance(instance)} because #{reason}"
+            ),
+            stacktrace
   end
 end

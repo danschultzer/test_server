@@ -2,6 +2,13 @@ defmodule TestServer.HTTP.Server.Bandit.PlugTest do
   use ExUnit.Case
   doctest TestServer.HTTP.Server.Bandit.Plug
 
+  # Remove when Elixir 1.18 is required
+  if Version.match?(System.version(), "< 1.18.0") do
+    setup do
+      {:ok, test_pid: self()}
+    end
+  end
+
   setup do
     {:ok, _} = Application.ensure_all_started(:bandit)
     _instance = TestServer.HTTP.start!(http_server: {TestServer.HTTP.Server.Bandit, []})
@@ -13,9 +20,9 @@ defmodule TestServer.HTTP.Server.Bandit.PlugTest do
     :ok
   end
 
-  test "with keep-alive connection when ignoring conn returned from `Plug.Conn.read_body/2`" do
-    test_pid = self()
-
+  test "with keep-alive connection when ignoring conn returned from `Plug.Conn.read_body/2`", %{
+    test_pid: test_pid
+  } do
     TestServer.HTTP.handle("/test1",
       to: fn conn ->
         send(test_pid, {:read_body, "/test1"})

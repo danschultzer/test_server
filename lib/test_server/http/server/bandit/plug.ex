@@ -3,7 +3,14 @@ if Code.ensure_loaded?(Bandit) do
   defmodule TestServer.HTTP.Server.Bandit.Plug do
     @moduledoc false
 
-    defdelegate init(options), to: TestServer.HTTP.Plug
+    def init(options) do
+      # Plug checks if the module has function, but the module may not be
+      # loaded depending on compilation so we ensure that it is loaded
+      # here.
+      Code.ensure_loaded!(TestServer.HTTP.Server.Bandit.Adapter)
+
+      TestServer.HTTP.Plug.init(options)
+    end
 
     def call(%{adapter: {Bandit.Adapter, adapter}} = conn, {http_server, args, instance}) do
       plug_pid = self()

@@ -20,49 +20,61 @@ defmodule TestServer do
   alias TestServer.InstanceManager
 
   @doc false
-  def pruned_stacktrace(calling_module) do
-    {:current_stacktrace, [{Process, :info, _, _} | stacktrace]} =
-      Process.info(self(), :current_stacktrace)
+  def capture_stacktrace do
+    {:current_stacktrace, stacktrace} = Process.info(self(), :current_stacktrace)
+    [{Process, :info, _, _}, {__MODULE__, _, _, _} | stacktrace] = stacktrace
 
-    first_module_entry =
-      stacktrace
-      |> Enum.reverse()
-      |> Enum.find(fn {mod, _, _, _} -> mod == calling_module end)
-
-    [first_module_entry] ++ prune_stacktrace(stacktrace, calling_module)
+    Enum.take_while(stacktrace, fn
+      {ExUnit.Runner, _, _, _} -> false
+      _ -> true
+    end)
   end
 
-  defp prune_stacktrace([{TestServer, _, _, _} | t], mod), do: prune_stacktrace(t, mod)
+  @doc false
+  def capture_caller_stacktrace(protocol_module) do
+    stacktrace =
+      case capture_stacktrace() do
+        [{__MODULE__, :capture_caller_stacktrace, 1, _} | stacktrace] -> stacktrace
+        stacktrace -> stacktrace
+      end
 
-  defp prune_stacktrace([{TestServer.InstanceManager, _, _, _} | t], mod),
-    do: prune_stacktrace(t, mod)
-
-  defp prune_stacktrace([{mod, _, _, _} | t], mod), do: prune_stacktrace(t, mod)
-  defp prune_stacktrace([{ExUnit.Assertions, _, _, _} | t], mod), do: prune_stacktrace(t, mod)
-  defp prune_stacktrace([{ExUnit.Runner, _, _, _} | _], _mod), do: []
-  defp prune_stacktrace([h | t], mod), do: [h | prune_stacktrace(t, mod)]
-  defp prune_stacktrace([], _mod), do: []
+    filter_protocol_stacktrace(stacktrace, protocol_module)
+  end
 
   @doc false
-  def start_instance(protocol_module, options, verify_instance_fn) do
-    options = Keyword.put(options, :log, validate_log_option!(options))
+  def filter_protocol_stacktrace(stacktrace, protocol_module) do
+    Enum.drop_while(stacktrace, fn
+      {^protocol_module, _, _, _} -> true
+      _ -> false
+    end)
+  end
+
+  @doc false
+  def start_instance(protocol_module, start_stacktrace, options, verify_instance_fn) do
+    caller_stacktrace = filter_protocol_stacktrace(start_stacktrace, protocol_module)
+
+    options =
+      options
+      |> Keyword.put(:caller_stacktrace, caller_stacktrace)
+      |> Keyword.put(:log, validate_log_option!(options, caller_stacktrace))
 
     case ExUnit.fetch_test_supervisor() do
       {:ok, _sup} ->
-        start_with_ex_unit(protocol_module, options, verify_instance_fn)
+        start_with_ex_unit(protocol_module, start_stacktrace, options, verify_instance_fn)
 
       :error ->
-        raise ArgumentError,
-              "cannot start a #{inspect(protocol_module)} instance outside a test process"
+        message = "expected function to be called inside an ExUnit test process"
+
+        reraise ArgumentError.exception(message: message), options[:caller_stacktrace]
     end
   end
 
-  defp start_with_ex_unit(protocol_module, options, verify_instance_fn) do
+  defp start_with_ex_unit(protocol_module, start_stacktrace, options, verify_instance_fn) do
     caller = self()
 
-    case InstanceManager.start_instance(caller, protocol_module, options) do
-      {:ok, instance} ->
-        put_ex_unit_on_exit_callback(instance, verify_instance_fn)
+    case InstanceManager.start_instance(caller, start_stacktrace, protocol_module, options) do
+      {:ok, %{instance: instance}} ->
+        put_ex_unit_on_exit_callback(instance, start_stacktrace, verify_instance_fn)
 
         {:ok, instance}
 
@@ -74,31 +86,32 @@ defmodule TestServer do
     end
   end
 
-  defp put_ex_unit_on_exit_callback(instance, verify_instance_fn) do
+  defp put_ex_unit_on_exit_callback(instance, start_stacktrace, verify_instance_fn) do
     {protocol_module, _instance_pid} = instance
 
     ExUnit.Callbacks.on_exit({TestServer, instance}, fn ->
-      errors = run_verify_instance(instance, protocol_module, verify_instance_fn)
-      :ok = InstanceManager.delete_instance_entry(instance)
-      :ok = raise_on_exit!(errors)
-      :ok = raise_errors!(errors)
+      errors =
+        run_verify_instance(instance, start_stacktrace, protocol_module, verify_instance_fn)
+
+      _ = InstanceManager.delete_instance_entry(instance)
+      :ok = raise_error!(errors)
     end)
   end
 
-  defp run_verify_instance(instance, protocol_module, verify_instance_fn) do
+  defp run_verify_instance(instance, start_stacktrace, protocol_module, verify_instance_fn) do
     verify_errors =
       case InstanceManager.fetch_instance_entry(instance) do
         {:ok, %{status: :running}} ->
           capture_exceptions(instance, [verify_instance_fn, &protocol_module.stop(&1)])
 
         {:ok, %{status: {:stopped, _stacktrace}}} ->
-          capture_exceptions(instance, [])
+          []
 
-        {:ok, %{status: {:exited, reason}}} ->
-          capture_exceptions([instance, reason], &raise_instance_exited!/2)
+        {:ok, %{status: {:exited, _reason}} = entry} ->
+          capture_exceptions(entry, &raise_instance_exited!/1)
 
         {:error, :not_found} ->
-          capture_exceptions(instance, &raise_instance_not_found!/1)
+          capture_exceptions([instance, start_stacktrace], &raise_instance_not_found!/2)
       end
 
     recorded_errors =
@@ -128,15 +141,20 @@ defmodule TestServer do
   rescue
     exception -> {:error, {exception, __STACKTRACE__}}
   catch
-    :exit, reason -> {:error, {:exit, reason}}
+    :exit, reason -> {:error, {:exit, {reason, __STACKTRACE__}}}
   end
 
-  defp raise_instance_exited!(instance, reason) do
-    raise RuntimeError, """
-    expected #{format_instance(instance)} to be running, but it exited with reason:
+  defp raise_instance_exited!(%{
+         instance: instance,
+         status: {:exited, reason},
+         stacktrace: stacktrace
+       }) do
+    reraise RuntimeError.exception("""
+            expected #{format_instance(instance)} to be running, but it exited
 
-    #{format_exit(reason)}
-    """
+            #{format_exit(reason)}
+            """),
+            stacktrace
   end
 
   defp format_exit({:shutdown, {exception, stacktrace}})
@@ -146,61 +164,18 @@ defmodule TestServer do
 
   defp format_exit(reason), do: Exception.format_exit(reason)
 
-  defp raise_instance_not_found!(instance) do
-    raise RuntimeError,
-          "expected #{format_instance(instance)} to be a TestServer-managed instance"
+  defp raise_instance_not_found!(instance, stracktrace) do
+    reraise RuntimeError.exception(
+              "expected #{format_instance(instance)} to be a TestServer-managed instance"
+            ),
+            stracktrace
   end
 
-  defp raise_on_exit!(errors) do
+  defp raise_error!(errors) do
     Enum.each(errors, fn
-      {:exit, reason} -> exit(reason)
-      {_exception, _stacktrace} -> :ok
+      {:exit, {reason, stacktrace}} -> :erlang.raise(:exit, reason, stacktrace)
+      {exception, stacktrace} -> reraise(exception, stacktrace)
     end)
-  end
-
-  defp raise_errors!([]), do: :ok
-
-  defp raise_errors!([{exception, stacktrace}]) do
-    reraise(exception, stacktrace)
-  end
-
-  defp raise_errors!(errors) do
-    message =
-      Enum.map_join(errors, "\n\n", fn {exception, stacktrace} ->
-        Exception.format(:error, exception, stacktrace)
-      end)
-
-    raise RuntimeError, "expected no errors, got:\n\n#{message}"
-  end
-
-  @doc false
-  def assert_instance_alive!(instance) do
-    case InstanceManager.fetch_instance_entry(instance) do
-      {:ok, %{status: :running}} -> instance
-      {:ok, %{status: {:stopped, stacktrace}}} -> raise_instance_stopped!(instance, stacktrace)
-      {:ok, %{status: {:exited, reason}}} -> raise_instance_exited!(instance, reason)
-      {:error, :not_found} -> raise_instance_not_found!(instance)
-    end
-
-    :ok
-  end
-
-  defp raise_instance_stopped!(instance, stacktrace) do
-    raise RuntimeError, """
-    expected #{format_instance(instance)} to be running, but it was stopped at:
-
-    #{Enum.map_join(stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-    """
-  end
-
-  @doc false
-  def stop_instance(instance) do
-    case InstanceManager.stop_instance(instance) do
-      {:ok, {:stopped, _stacktrace}} -> :ok
-      {:error, :not_found} -> raise_instance_not_found!(instance)
-      {:error, {:stopped, stacktrace}} -> raise_instance_stopped!(instance, stacktrace)
-      {:error, {:exited, reason}} -> raise_instance_exited!(instance, reason)
-    end
   end
 
   @doc false
@@ -211,22 +186,19 @@ defmodule TestServer do
   end
 
   @doc false
-  def raise_start_failure!(protocol_module, options, reason) do
-    raise "could not start #{inspect(protocol_module)} instance#{format_address(options)}:\n\n#{Exception.format_exit(reason)}"
+  def format_entries_list(entries, render_fn) do
+    entries
+    |> Enum.with_index()
+    |> Enum.map(fn {entry, index} ->
+      "  ##{index + 1}: #{Enum.join(render_fn.(entry), "\n      ")}"
+    end)
+    |> then(fn lines ->
+      case Enum.any?(lines, &String.contains?(&1, "\n")) do
+        true -> Enum.join(lines, "\n\n")
+        false -> Enum.join(lines, "\n")
+      end
+    end)
   end
-
-  defp format_address(options) do
-    case {Keyword.get(options, :ip, :any), Keyword.get(options, :port)} do
-      {:any, nil} -> ""
-      {:any, port} -> " on port #{port}"
-      {ip, nil} -> " on #{format_ip(ip)}"
-      {ip, port} -> " on #{format_ip(ip)}:#{port}"
-    end
-  end
-
-  defp format_ip({_, _, _, _} = ip), do: :inet.ntoa(ip)
-  defp format_ip({_, _, _, _, _, _, _, _} = ip), do: "[#{:inet.ntoa(ip)}]"
-  defp format_ip(:loopback), do: "localhost"
 
   @doc false
   def supervise_server(server_pid, shutdown_fn) do
@@ -252,36 +224,191 @@ defmodule TestServer do
   end
 
   @doc false
-  def autostart_instance(protocol_module) do
-    case InstanceManager.fetch_instance_by_caller_protocol(self(), protocol_module) do
-      :error -> protocol_module.start!()
-      {:ok, instance} -> instance
+  def raise_start_failure!(protocol_module, options, reason, stacktrace) do
+    reraise RuntimeError.exception("""
+            expected #{inspect(protocol_module)} instance#{format_address(options)} to start
+
+            #{Exception.format_exit(reason)}
+            """),
+            stacktrace
+  end
+
+  defp format_address(options) do
+    case {Keyword.get(options, :ip, :any), Keyword.get(options, :port)} do
+      {:any, nil} -> ""
+      {:any, port} -> " on port #{port}"
+      {ip, nil} -> " on #{format_ip(ip)}"
+      {ip, port} -> " on #{format_ip(ip)}:#{port}"
+    end
+  end
+
+  defp format_ip({_, _, _, _} = ip), do: :inet.ntoa(ip)
+  defp format_ip({_, _, _, _, _, _, _, _} = ip), do: "[#{:inet.ntoa(ip)}]"
+  defp format_ip(:loopback), do: "localhost"
+
+  @doc false
+  def assert_instance_alive!(instance, stacktrace) do
+    case InstanceManager.fetch_instance_entry(instance) do
+      {:ok, %{status: :running} = entry} ->
+        entry
+
+      {:ok, %{status: {:stopped, stop_stacktrace}}} ->
+        raise_instance_stopped!(instance, stop_stacktrace, stacktrace)
+
+      {:ok, %{status: {:exited, _reason}} = entry} ->
+        raise_instance_exited!(entry)
+
+      {:error, :not_found} ->
+        raise_instance_not_found!(instance, stacktrace)
+    end
+  end
+
+  defp raise_instance_stopped!(instance, stop_stacktrace, stacktrace) do
+    message = "expected #{format_instance(instance)} to be running, but it was stopped"
+
+    message =
+      case stop_stacktrace do
+        [{m, f, a, location} | _] ->
+          """
+          #{message}
+
+          Stopped at #{Exception.format_file_line(location[:file], location[:line])} #{Exception.format_mfa(m, f, a)}
+          """
+
+        _ ->
+          message
+      end
+
+    reraise RuntimeError.exception(message), stacktrace
+  end
+
+  @doc false
+  def get_or_start_current_instance(protocol_module, {f, a}, stacktrace) do
+    case InstanceManager.instances_by_caller_protocol(self(), protocol_module) do
+      [] -> protocol_module.start!()
+      [instance] -> instance
+      instances -> raise_multiple_instances_error!(instances, protocol_module, {f, a}, stacktrace)
+    end
+  end
+
+  defp raise_multiple_instances_error!(instances, protocol_module, {f, a}, stacktrace) do
+    message =
+      """
+      expected exactly one instance to be running, got #{length(instances)}
+
+      Pass the instance to #{Exception.format_mfa(protocol_module, f, a)} when running multiple instances.
+
+      The following instances are currently running:
+
+      #{format_instances(instances, protocol_module)}
+      """
+
+    reraise RuntimeError.exception(message: message), stacktrace
+  end
+
+  defp format_instances(instances, protocol_module) do
+    format_entries_list(instances, fn instance ->
+      instance_module = Module.concat(protocol_module, Instance)
+      options = instance_module.options(instance)
+      stacktrace = Keyword.fetch!(options, :stacktrace)
+
+      {m, f, a, location} =
+        case filter_protocol_stacktrace(stacktrace, protocol_module) do
+          [] -> List.last(stacktrace)
+          [entry | _rest] -> entry
+        end
+
+      [
+        format_instance(instance),
+        "started at #{Exception.format_file_line(location[:file], location[:line])} #{Exception.format_mfa(m, f, a)}"
+      ]
+    end)
+  end
+
+  @doc false
+  def fetch_protocol_instance!(protocol_module, {f, a}, stacktrace) do
+    instance_module = Module.concat(protocol_module, Instance)
+
+    case InstanceManager.instances_by_caller_protocol(self(), protocol_module) do
+      [] ->
+        reraise "expected #{inspect(instance_module)} to be running", stacktrace
+
+      [instance] ->
+        instance
+
+      instances ->
+        raise_multiple_instances_error!(instances, protocol_module, {f, a}, stacktrace)
     end
   end
 
   @doc false
-  def validate_port!(options) do
+  def stop_instance(instance, stacktrace) do
+    case InstanceManager.stop_instance(instance, stacktrace) do
+      {:ok, %{status: {:stopped, _stacktrace}}} ->
+        :ok
+
+      {:error, :not_found} ->
+        raise_instance_not_found!(instance, stacktrace)
+
+      {:error, %{status: {:stopped, stop_stacktrace}}} ->
+        raise_instance_stopped!(instance, stop_stacktrace, stacktrace)
+
+      {:error, %{status: {:exited, _reason}} = entry} ->
+        raise_instance_exited!(entry)
+    end
+  end
+
+  @doc false
+  def validate_options!(options, keys, caller_stacktrace) do
+    Keyword.validate!(options, keys)
+  rescue
+    exception in ArgumentError ->
+      reraise exception, caller_stacktrace
+  end
+
+  @doc false
+  def validate_port!(options, stacktrace) do
     port = Keyword.get(options, :port, 0)
 
-    unless is_integer(port) and port >= 0 and port <= 65_535,
-      do:
-        raise(
-          ArgumentError,
-          "expected :port to be an integer from 0 to 65535, got: #{inspect(port)}"
-        )
+    unless is_integer(port) and port >= 0 and port <= 65_535 do
+      message = "expected :port to be an integer from 0 to 65535, got: #{inspect(port)}"
+
+      reraise ArgumentError.exception(message: message), stacktrace
+    end
 
     port
   end
 
   @doc false
-  def validate_ip!(options) do
-    ipfamily = validate_ipfamily!(options)
-    ip = validate_ip!(options, Keyword.get(options, :ipfamily))
+  def validate_ip!(options, stacktrace) do
+    ipfamily = validate_ipfamily!(options, stacktrace)
+    ip = validate_ip!(options, Keyword.get(options, :ipfamily), stacktrace)
 
     {ipfamily, ip}
   end
 
-  defp validate_ip!(options, ipfamily) when is_list(options) do
+  defp validate_ipfamily!(options, stacktrace) do
+    ip = Keyword.get(options, :ip)
+    ipfamily = Keyword.get(options, :ipfamily, ipfamily(ip))
+
+    case ipfamily do
+      :inet ->
+        :inet
+
+      :inet6 ->
+        :inet6
+
+      other ->
+        message = "expected :ipfamily to be one of :inet or :inet6, got: #{inspect(other)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
+    end
+  end
+
+  defp ipfamily({_, _, _, _, _, _, _, _}), do: :inet6
+  defp ipfamily(_other), do: :inet
+
+  defp validate_ip!(options, ipfamily, stacktrace) when is_list(options) do
     ip = Keyword.get(options, :ip, :loopback)
 
     case {ip, ipfamily} do
@@ -295,41 +422,24 @@ defmodule TestServer do
         ip
 
       {_ip, :inet} ->
-        raise ArgumentError, "expected :ip to be an IPv4 tuple, got: #{inspect(ip)}"
+        message = "expected :ip to be an IPv4 tuple, got: #{inspect(ip)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
 
       {_ip, :inet6} ->
-        raise ArgumentError, "expected :ip to be an IPv6 tuple, got: #{inspect(ip)}"
+        message = "expected :ip to be an IPv6 tuple, got: #{inspect(ip)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
 
       {_ip, nil} ->
-        raise ArgumentError,
-              "expected :ip to be an IP tuple, :any, or :loopback, got: #{inspect(ip)}"
+        message = "expected :ip to be an IP tuple, :any, or :loopback, got: #{inspect(ip)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
     end
   end
-
-  defp validate_ipfamily!(options) do
-    ip = Keyword.get(options, :ip)
-    ipfamily = Keyword.get(options, :ipfamily, ipfamily(ip))
-
-    case ipfamily do
-      :inet ->
-        :inet
-
-      :inet6 ->
-        :inet6
-
-      other ->
-        raise(
-          ArgumentError,
-          "expected :ipfamily to be one of :inet or :inet6, got: #{inspect(other)}"
-        )
-    end
-  end
-
-  defp ipfamily({_, _, _, _, _, _, _, _}), do: :inet6
-  defp ipfamily(_other), do: :inet
 
   @doc false
-  def validate_function_option!(options, option, arity) do
+  def validate_function_option!(options, option, arity, stacktrace) do
     value = Keyword.get(options, option)
     arities = List.wrap(arity)
 
@@ -338,13 +448,15 @@ defmodule TestServer do
         :ok
 
       false ->
-        raise ArgumentError,
-              "expected #{inspect(option)} to be a #{Enum.join(arities, " or ")}-arity function, got: #{inspect(value)}"
+        message =
+          "expected #{inspect(option)} to be a #{Enum.join(arities, " or ")}-arity function, got: #{inspect(value)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
     end
   end
 
   @doc false
-  def validate_timeout!(options, default_timeout) do
+  def validate_timeout!(options, default_timeout, stacktrace) do
     timeout = Keyword.get(options, :timeout, default_timeout)
 
     case is_integer(timeout) and timeout > 0 do
@@ -352,35 +464,38 @@ defmodule TestServer do
         timeout
 
       false ->
-        raise ArgumentError,
-              "expected :timeout to be a positive integer, got: #{inspect(timeout)}"
+        message = "expected :timeout to be a positive integer, got: #{inspect(timeout)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
     end
   end
 
   @log_levels ~w(emergency alert critical error warning notice info debug)a
+  @log @log_levels ++ [false]
 
-  defp validate_log_option!(options) do
+  defp validate_log_option!(options, stacktrace) do
     case Keyword.get(options, :log, :warning) do
-      false ->
-        false
-
-      log when log in @log_levels ->
+      log when log in @log ->
         log
 
       other ->
-        raise ArgumentError,
-              "expected :log to be one of #{Enum.map_join(@log_levels, ", ", &inspect/1)}, got: #{inspect(other)}"
+        message =
+          "expected :log to be one of #{Enum.map_join(@log, ", ", &inspect/1)}, got: #{inspect(other)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
     end
   end
 
   @doc false
-  def validate_log_level!(:none), do: :ok
-  def validate_log_level!(:all), do: :ok
-  def validate_log_level!(level) when level in @log_levels, do: :ok
+  def validate_log_level!(:none, _stacktrace), do: :ok
+  def validate_log_level!(:all, _stacktrace), do: :ok
+  def validate_log_level!(level, _stacktrace) when level in @log_levels, do: :ok
 
-  def validate_log_level!(level) do
-    raise ArgumentError,
-          "expected :log_level in :daemon to be one of #{Enum.map_join(@log_levels ++ [:none, :all], ", ", &inspect/1)}, got: #{inspect(level)}"
+  def validate_log_level!(level, stacktrace) do
+    message =
+      "expected :log_level in :daemon to be one of #{Enum.map_join(@log_levels ++ [:none, :all], ", ", &inspect/1)}, got: #{inspect(level)}"
+
+    reraise ArgumentError.exception(message: message), stacktrace
   end
 
   @doc false
@@ -400,24 +515,14 @@ defmodule TestServer do
   end
 
   @doc false
-  def fetch_protocol_instance!(protocol_module) do
-    instance_module = Module.concat(protocol_module, Instance)
-
-    case InstanceManager.fetch_instance_by_caller_protocol(self(), protocol_module) do
-      :error -> raise "expected #{inspect(instance_module)} to be running"
-      {:ok, instance} -> instance
-    end
-  end
-
-  @doc false
-  def add_host(options) do
+  def add_host(options, stacktrace) do
     case Keyword.fetch(options, :host) do
       :error -> "localhost"
-      {:ok, name} -> do_add_host(name, options)
+      {:ok, name} -> do_add_host(name, options, stacktrace)
     end
   end
 
-  defp do_add_host(name, options) when is_binary(name) do
+  defp do_add_host(name, options, stacktrace) when is_binary(name) do
     ipfamily = Keyword.get(options, :ipfamily)
     ip = resolve_ip(Keyword.get(options, :ip), ipfamily)
     ipfamily = resolve_ipfamily(ip)
@@ -427,15 +532,18 @@ defmodule TestServer do
         :ok
 
       {:error, ips} ->
-        raise ArgumentError,
-              "expected :host not to resolve to an IP address, got: #{inspect(ips)}"
+        message = "expected :host not to resolve to an IP address, got: #{inspect(ips)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
     end
 
     name
   end
 
-  defp do_add_host(name, _options) do
-    raise(ArgumentError, "expected :host to be a binary, got: #{inspect(name)}")
+  defp do_add_host(name, _options, stacktrace) do
+    message = "expected :host to be a binary, got: #{inspect(name)}"
+
+    reraise ArgumentError.exception(message: message), stacktrace
   end
 
   defp resolve_ip({0, 0, 0, 0}, _inet), do: {127, 0, 0, 1}
@@ -448,21 +556,6 @@ defmodule TestServer do
 
   defp resolve_ipfamily({_, _, _, _, _, _, _, _}), do: :inet6
   defp resolve_ipfamily({_, _, _, _}), do: :inet
-
-  @doc false
-  def report_error(instance, {exception, stacktrace}, options) do
-    case Keyword.fetch!(options, :log) do
-      false ->
-        :ok
-
-      level ->
-        Logger.log(level, Exception.format(:error, exception, stacktrace), domain: [:test_server])
-    end
-
-    InstanceManager.add_error(instance, {exception, stacktrace})
-
-    :ok
-  end
 
   @doc false
   def put_tls_options(options, x509_opts \\ []) do
@@ -489,5 +582,20 @@ defmodule TestServer do
       _any ->
         options
     end
+  end
+
+  @doc false
+  def report_error(instance, error, options) do
+    {:ok, _entry} = InstanceManager.add_error(instance, error)
+
+    {exception, stacktrace} = error
+    message = Exception.format(:error, exception, stacktrace)
+
+    case Keyword.fetch!(options, :log) do
+      false -> :ok
+      level -> Logger.log(level, message, domain: [:test_server])
+    end
+
+    Exception.format_banner(:error, exception, stacktrace)
   end
 end

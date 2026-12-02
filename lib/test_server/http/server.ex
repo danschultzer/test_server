@@ -26,8 +26,8 @@ defmodule TestServer.HTTP.Server do
 
               {:ok, server_pid, address, my_http_server_options, &MyHTTPServer.stop/1}
 
-            {:error, error} ->
-              {:error, error}
+            {:error, reason} ->
+              {:error, reason}
           end
         end
 
@@ -55,13 +55,14 @@ defmodule TestServer.HTTP.Server do
   @callback socket_pid(Plug.Conn.t()) :: pid()
 
   @doc false
-  @spec start(TestServer.instance(), keyword()) :: {:ok, keyword()} | {:error, term()}
-  def start(instance, options) do
-    scheme = validate_scheme!(options)
-    port = TestServer.validate_port!(options)
-    {ipfamily, ip} = TestServer.validate_ip!(options)
+  @spec start(TestServer.instance(), keyword(), TestServer.stacktrace()) ::
+          {:ok, keyword()} | {:error, term()}
+  def start(instance, options, caller_stacktrace) do
+    scheme = validate_scheme!(options, caller_stacktrace)
+    port = TestServer.validate_port!(options, caller_stacktrace)
+    {ipfamily, ip} = TestServer.validate_ip!(options, caller_stacktrace)
     options = put_tls_options(options, scheme)
-    {mod, server_options} = validate_http_server_option!(options)
+    {mod, server_options} = validate_http_server_option!(options, caller_stacktrace)
 
     test_server_options =
       options
@@ -83,12 +84,15 @@ defmodule TestServer.HTTP.Server do
 
         {:ok, options}
 
-      {:error, error} ->
-        {:error, error}
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
-  defp validate_scheme!(options) do
+  defp put_tls_options(options, :https), do: TestServer.put_tls_options(options)
+  defp put_tls_options(options, :http), do: options
+
+  defp validate_scheme!(options, stacktrace) do
     scheme = Keyword.get(options, :scheme, :http)
 
     case scheme in [:http, :https] do
@@ -96,14 +100,13 @@ defmodule TestServer.HTTP.Server do
         scheme
 
       false ->
-        raise ArgumentError, "expected :scheme to be :http or :https, got: #{inspect(scheme)}"
+        message = "expected :scheme to be :http or :https, got: #{inspect(scheme)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
     end
   end
 
-  defp put_tls_options(options, :https), do: TestServer.put_tls_options(options)
-  defp put_tls_options(options, :http), do: options
-
-  defp validate_http_server_option!(options) do
+  defp validate_http_server_option!(options, stacktrace) do
     case options[:http_server] ||
            Application.get_env(:test_server, :http_server) ||
            default_http_server() do
@@ -111,8 +114,9 @@ defmodule TestServer.HTTP.Server do
         {mod, server_options}
 
       other ->
-        raise ArgumentError,
-              "expected :http_server to be a {module, options} tuple, got: #{inspect(other)}"
+        message = "expected :http_server to be a {module, options} tuple, got: #{inspect(other)}"
+
+        reraise ArgumentError.exception(message: message), stacktrace
     end
   end
 

@@ -22,24 +22,28 @@ defmodule TestServer.TCP.Instance do
           {:handle, TestServer.TCP.connection_ref(), keyword(), TestServer.stacktrace()}
         ) :: {:ok, map()} | {:error, :not_found}
   def register({TestServer.TCP, instance_pid}, {:handle, connection_ref, options, stacktrace}) do
-    Keyword.has_key?(options, :match) && TestServer.validate_function_option!(options, :match, 2)
-    Keyword.has_key?(options, :to) && TestServer.validate_function_option!(options, :to, 2)
+    Keyword.has_key?(options, :match) &&
+      TestServer.validate_function_option!(options, :match, 2, stacktrace)
+
+    Keyword.has_key?(options, :to) &&
+      TestServer.validate_function_option!(options, :to, 2, stacktrace)
 
     GenServer.call(instance_pid, {:register, {:handle, connection_ref, options, stacktrace}})
   end
 
   @spec register(
           TestServer.instance(),
-          {:send, TestServer.TCP.connection_ref(), keyword()}
+          {:send, TestServer.TCP.connection_ref(), keyword(), TestServer.stacktrace()}
         ) ::
           {:ok, pid()}
           | {:error, :not_found}
           | {:error, :enotconn}
           | {:error, :closed}
-  def register({TestServer.TCP, instance_pid}, {:send, connection_ref, options}) do
-    timeout = TestServer.validate_timeout!(options, @send_timeout)
+  def register({TestServer.TCP, instance_pid}, {:send, connection_ref, options, stacktrace}) do
+    timeout = TestServer.validate_timeout!(options, @send_timeout, stacktrace)
 
-    Keyword.has_key?(options, :to) && TestServer.validate_function_option!(options, :to, 1)
+    Keyword.has_key?(options, :to) &&
+      TestServer.validate_function_option!(options, :to, 1, stacktrace)
 
     GenServer.call(
       instance_pid,
@@ -97,33 +101,24 @@ defmodule TestServer.TCP.Instance do
 
   @spec format_handlers([map()]) :: binary()
   def format_handlers(handlers) do
-    handlers
-    |> Enum.with_index()
-    |> Enum.map_join("\n\n", fn {handler, index} ->
-      """
-      ##{index + 1}: #{inspect(handler.to)}
-          #{Enum.map_join(handler.stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-      """
+    TestServer.format_entries_list(handlers, fn handler ->
+      Enum.map(handler.stacktrace, &Exception.format_stacktrace_entry/1)
     end)
   end
 
   @spec format_connections([map()]) :: binary()
   def format_connections(connections) do
-    connections
-    |> Enum.with_index()
-    |> Enum.map_join("\n\n", fn {connection, index} ->
-      """
-      ##{index + 1}: #{inspect(connection.ref)}
-          #{Enum.map_join(connection.stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-      """
+    TestServer.format_entries_list(connections, fn connection ->
+      Enum.map(connection.stacktrace, &Exception.format_stacktrace_entry/1)
     end)
   end
 
   @impl true
   def init(options) do
     {protocol_module, options} = Keyword.pop!(options, :protocol_module)
+    {caller_stacktrace, options} = Keyword.pop!(options, :caller_stacktrace)
 
-    case Server.start({protocol_module, self()}, options) do
+    case Server.start({protocol_module, self()}, options, caller_stacktrace) do
       {:ok, options} ->
         {:ok, %{options: options, handlers: [], connections: []}}
 
@@ -294,8 +289,8 @@ defmodule TestServer.TCP.Instance do
       {:error, :not_found} ->
         {{:error, :not_found}, state}
 
-      {:error, {error, stacktrace}} ->
-        {{:error, {error, stacktrace}}, state}
+      {:error, {exception, stacktrace}} ->
+        {{:error, {exception, stacktrace}}, state}
 
       {:ok, index} ->
         %{to: handler, stacktrace: stacktrace} = Enum.at(state.handlers, index)
@@ -321,7 +316,7 @@ defmodule TestServer.TCP.Instance do
       index -> {:ok, index}
     end
   rescue
-    error -> {:error, {error, __STACKTRACE__}}
+    exception -> {:error, {exception, __STACKTRACE__}}
   end
 
   defp try_run_handler(handler, data, connection_state, stacktrace) do
@@ -329,7 +324,7 @@ defmodule TestServer.TCP.Instance do
     |> run_handler(handler, connection_state)
     |> validate_handler_response!(stacktrace)
   rescue
-    error -> {:error, {error, __STACKTRACE__}}
+    exception -> {:error, {exception, __STACKTRACE__}}
   end
 
   defp run_handler(data, handler, connection_state) do
@@ -350,35 +345,33 @@ defmodule TestServer.TCP.Instance do
         {:ok, state}
 
       _other ->
-        raise """
-        expected callback response to be one of:
+        reraise RuntimeError.exception("""
+                expected valid callback response, got: #{inspect(response)}
 
-          - {:reply, data, state}, where data is iodata
-          - {:reply, {data, options}, state}, where data is iodata
-          - {:ok, state}
+                Expected one of:
 
-        Got: #{inspect(response)}
-
-        #{Enum.map_join(stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-        """
+                  - {:reply, data :: iodata, state}
+                  - {:reply, {data :: iodata, options}, state}
+                  - {:ok, state}
+                """),
+                stacktrace
     end
   end
 
   defp validate_handler_response_options!(options, stacktrace) do
     valid_options = ~w(upgrade)a
 
-    case Keyword.validate(options, valid_options) do
-      {:ok, _options} ->
-        :ok
+    with true <- Keyword.keyword?(options),
+         {:ok, _options} <- Keyword.validate(options, valid_options) do
+      :ok
+    else
+      _error ->
+        reraise RuntimeError.exception("""
+                expected valid options in callback response, got: #{inspect(options)}
 
-      {:error, _keys} ->
-        raise """
-        expected valid options in callback response, got: #{inspect(options)}
-
-        Valid options are: #{inspect(valid_options)}
-
-        #{Enum.map_join(stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-        """
+                Valid options: #{inspect(valid_options)}
+                """),
+                stacktrace
     end
   end
 
@@ -387,7 +380,7 @@ defmodule TestServer.TCP.Instance do
     |> run_send_handler(connection_state)
     |> validate_send_response!(stacktrace)
   rescue
-    error -> {:error, {error, __STACKTRACE__}}
+    exception -> {:error, {exception, __STACKTRACE__}}
   end
 
   defp run_send_handler(handler, connection_state) do
@@ -403,16 +396,15 @@ defmodule TestServer.TCP.Instance do
         {:ok, state}
 
       _other ->
-        raise """
-        expected callback response to be one of:
+        reraise RuntimeError.exception("""
+                expected valid callback response, got: #{inspect(response)}
 
-          - {:reply, data, state}, where data is iodata
-          - {:ok, state}
+                Expected one of:
 
-        Got: #{inspect(response)}
-
-        #{Enum.map_join(stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-        """
+                  - {:reply, data :: iodata, state}
+                  - {:ok, state}
+                """),
+                stacktrace
     end
   end
 end

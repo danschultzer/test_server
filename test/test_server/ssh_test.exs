@@ -2,63 +2,107 @@ defmodule TestServer.SSHTest do
   use ExUnit.Case
   doctest TestServer.SSH
 
-  import ExUnit.CaptureIO
+  import TestServer.TestHelper
   import ExUnit.CaptureLog
 
   alias __MODULE__.SSHClient
 
+  # Remove when Elixir 1.18 is required
+  if Version.match?(System.version(), "< 1.18.0") do
+    setup do
+      {:ok, test_pid: self()}
+    end
+  end
+
   describe "start/1" do
     test "with invalid options" do
-      assert_raise ArgumentError, ~r/unknown keys/, fn ->
+      assert_raise_at_call ArgumentError,
+                           ~r/unknown keys \[:invalid\] in \[invalid: :option\]/ do
         TestServer.SSH.start(invalid: :option)
       end
     end
 
     test "with invalid `:port` option" do
-      assert_raise ArgumentError,
-                   ~r/expected :port to be an integer from 0 to 65535, got: :invalid/,
-                   fn ->
-                     TestServer.SSH.start(port: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :port to be an integer from 0 to 65535, got: :invalid" do
+        TestServer.SSH.start(port: :invalid)
+      end
     end
 
     test "with invalid `:ip` option" do
-      assert_raise ArgumentError,
-                   ~r/expected :ip to be an IP tuple, :any, or :loopback, got: :invalid/,
-                   fn ->
-                     TestServer.SSH.start(ip: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :ip to be an IP tuple, :any, or :loopback, got: :invalid" do
+        TestServer.SSH.start(ip: :invalid)
+      end
+    end
+
+    test "with invalid `:ipfamily` option" do
+      assert_raise_at_call ArgumentError,
+                           "expected :ipfamily to be one of :inet or :inet6, got: :invalid" do
+        TestServer.SSH.start(ipfamily: :invalid)
+      end
+    end
+
+    test "with invalid `:host_keys` option" do
+      assert_raise_at_call ArgumentError,
+                           "expected :host_keys to be a 2-arity function or a list, got: :invalid" do
+        TestServer.SSH.start(host_keys: :invalid)
+      end
+
+      host_keys_fn = fn _algorithm -> {:ok, ~c"host key"} end
+
+      assert_raise_at_call ArgumentError,
+                           "expected :host_keys to be a 2-arity function or a list, got: #{inspect(host_keys_fn)}" do
+        TestServer.SSH.start(host_keys: host_keys_fn)
+      end
+
+      assert_raise_at_call ArgumentError,
+                           "expected :host_keys to contain supported private keys, got: :invalid" do
+        TestServer.SSH.start(host_keys: [:invalid])
+      end
+    end
+
+    test "with invalid `:auth_keys` option" do
+      assert_raise_at_call ArgumentError,
+                           "expected :auth_keys to be a 3-arity function or a list, got: :invalid" do
+        TestServer.SSH.start(auth_keys: :invalid)
+      end
+
+      auth_keys_fn = fn _user, _algorithm -> {:ok, true} end
+
+      assert_raise_at_call ArgumentError,
+                           "expected :auth_keys to be a 3-arity function or a list, got: #{inspect(auth_keys_fn)}" do
+        TestServer.SSH.start(auth_keys: auth_keys_fn)
+      end
     end
 
     test "with invalid `:subsystems` option" do
-      assert_raise ArgumentError,
-                   ~r/expected :subsystems to be a list, got: :invalid/,
-                   fn -> TestServer.SSH.start(subsystems: :invalid) end
+      assert_raise_at_call ArgumentError,
+                           "expected :subsystems to be a list, got: :invalid" do
+        TestServer.SSH.start(subsystems: :invalid)
+      end
 
-      assert_raise ArgumentError,
-                   ~r/expected :subsystems to be a list of non-empty strings, got: \[:invalid\]/,
-                   fn -> TestServer.SSH.start(subsystems: [:invalid]) end
+      assert_raise_at_call ArgumentError,
+                           "expected :subsystems to be a list of non-empty strings, got: [:invalid]" do
+        TestServer.SSH.start(subsystems: [:invalid])
+      end
     end
 
     test "with invalid `daemon: [log_level: ...]` option" do
-      assert_raise ArgumentError,
-                   ~r/expected :log_level in :daemon to be one of :emergency, :alert, :critical, :error, :warning, :notice, :info, :debug, :none, :all, got: :invalid/,
-                   fn ->
-                     TestServer.SSH.start(daemon: [log_level: :invalid])
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :log_level in :daemon to be one of :emergency, :alert, :critical, :error, :warning, :notice, :info, :debug, :none, :all, got: :invalid" do
+        TestServer.SSH.start(daemon: [log_level: :invalid])
+      end
     end
 
     test "with start error" do
       instance = TestServer.SSH.start!()
       {_ip, port} = TestServer.SSH.address(instance)
 
-      # When OTP 29+ is required this can be replaced with
-      # `assert TestServer.SSH.start(port: port) == {:error, :eaddrinuse}`
-      assert {:error, error} = TestServer.SSH.start(port: port)
-      assert inspect(error) =~ ":eaddrinuse"
+      assert {:error, :eaddrinuse} = TestServer.SSH.start(port: port)
     end
 
-    test "with multiple instances" do
+    test "when multiple instances are running" do
       instance_1 = TestServer.SSH.start!()
       instance_2 = TestServer.SSH.start!()
 
@@ -328,11 +372,11 @@ defmodule TestServer.SSHTest do
 
     test "with `:daemon` option" do
       instance =
-        TestServer.SSH.start!(daemon: [:inet6, ip: {0, 0, 0, 0, 0, 0, 0, 1}, max_sessions: 2])
+        TestServer.SSH.start!(daemon: [:inet6, ip: {0, 0, 0, 0, 0, 0, 0, 0}, max_sessions: 2])
 
       assert daemon = instance |> TestServer.SSH.Instance.options() |> Keyword.fetch!(:daemon)
       assert {:ok, info} = :ssh.daemon_info(daemon)
-      assert info[:ip] == {0, 0, 0, 0, 0, 0, 0, 1}
+      assert info[:ip] == {0, 0, 0, 0, 0, 0, 0, 0}
       assert {:ok, _conn} = SSHClient.connect(TestServer.SSH.address(), inet6: true)
       assert {:ok, _conn} = SSHClient.connect(TestServer.SSH.address(), inet6: true)
 
@@ -382,81 +426,99 @@ defmodule TestServer.SSHTest do
           daemon_pid = Keyword.fetch!(options, :daemon)
           {_host, port} = TestServer.SSH.address(instance)
 
+          assert {:error, reason} = :gen_tcp.listen(port, [])
+
           send(__MODULE__, {:server, daemon_pid, port})
-
-          assert {:error, error} = :gen_tcp.listen(port, [])
-
-          send(__MODULE__, {:error, error})
+          send(__MODULE__, {:reason, reason})
         end
       end
 
       Process.register(self(), StartEndTest)
 
-      assert capture_io(fn -> assert %{failures: 0} = ExUnit.run() end)
-      assert_receive {:server, daemon_pid, port}
+      assert_test_run_success()
+      assert_received {:server, daemon_pid, port}
+      assert_received {:reason, :eaddrinuse}
       assert monitor = Process.monitor(daemon_pid)
       assert_receive {:DOWN, ^monitor, :process, ^daemon_pid, _reason}
       assert {:ok, socket} = :gen_tcp.listen(port, [])
       assert :ok = :gen_tcp.close(socket)
-      assert_receive {:error, error}
-      # When OTP 29+ is required this can be replaced with
-      # `assert error == :eaddrinuse`
-      assert inspect(error) =~ ":eaddrinuse"
     end
 
-    test "when instance shuts down" do
+    test "when instance exits" do
       defmodule StartInstanceCrashTest do
         use ExUnit.Case
 
         test "fails" do
-          {TestServer.SSH, instance_pid} = instance = TestServer.SSH.start!()
+          {instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.start!()
+            end
 
-          daemon_pid =
-            instance
-            |> TestServer.SSH.Instance.options()
-            |> Keyword.fetch!(:daemon)
-
+          {TestServer.SSH, instance_pid} = instance
+          options = TestServer.SSH.Instance.options(instance)
+          daemon_pid = Keyword.fetch!(options, :daemon)
           monitor = Process.monitor(daemon_pid)
 
-          Process.exit(instance_pid, :shutdown)
-
+          assert Process.exit(instance_pid, :shutdown)
           assert_receive {:DOWN, ^monitor, :process, ^daemon_pid, _reason}
+
+          send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:start, start_stacktrace_entry})
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      Process.register(self(), StartInstanceCrashTest)
 
-      assert io =~
-               ~r/expected TestServer\.SSH\.Instance \#PID\<[0-9.]+\> to be running, but it exited with reason:/
+      assert io = assert_test_run_failure()
+      assert_received {:instance, instance}
+      assert_received {:start, start_stacktrace_entry}
 
-      assert io =~ "     shutdown\n"
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
+
+                             shutdown
+                             """,
+                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
     end
 
-    test "when daemon crashes" do
+    test "when daemon exits" do
       defmodule StartDaemonCrashTest do
         use ExUnit.Case
 
         test "fails" do
-          {TestServer.SSH, instance_pid} = instance = TestServer.SSH.start!()
-          daemon_pid = instance |> TestServer.SSH.Instance.options() |> Keyword.fetch!(:daemon)
-          monitor = Process.monitor(instance_pid)
-          true = Process.exit(daemon_pid, :kill)
+          {instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.start!()
+            end
 
+          {TestServer.SSH, instance_pid} = instance
+          options = TestServer.SSH.Instance.options(instance)
+          daemon_pid = Keyword.fetch!(options, :daemon)
+          monitor = Process.monitor(instance_pid)
+
+          assert Process.exit(daemon_pid, :kill)
           assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
+
+          send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:start, start_stacktrace_entry})
         end
       end
 
-      assert io =
-               capture_io(fn ->
-                 capture_log(fn ->
-                   assert %{failures: 1} = ExUnit.run()
-                 end)
-               end)
+      Process.register(self(), StartDaemonCrashTest)
 
-      assert io =~
-               ~r/expected TestServer\.SSH\.Instance \#PID\<[0-9.]+\> to be running, but it exited with reason:/
+      {io, _log} = with_log(fn -> assert_test_run_failure() end)
 
-      assert io =~ "     shutdown: :killed\n"
+      assert_received {:instance, instance}
+      assert_received {:start, start_stacktrace_entry}
+
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
+
+                             shutdown: :killed
+                             """,
+                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
     end
   end
 
@@ -486,6 +548,12 @@ defmodule TestServer.SSHTest do
       assert is_pid(instance_pid)
     end
 
+    test "when start fails due to server option validation" do
+      assert_raise_at_call ArgumentError do
+        TestServer.SSH.start!(port: :invalid)
+      end
+    end
+
     for {ip, text, text_port} <- [
           {:any, "", " on port "},
           {:loopback, " on localhost", " on localhost:"},
@@ -493,61 +561,93 @@ defmodule TestServer.SSHTest do
           {{0, 0, 0, 0, 0, 0, 0, 1}, " on [::1]", " on [::1]:"}
         ] do
       test "when start fails with `ip: #{inspect(ip)}`" do
-        error =
-          assert_raise RuntimeError, fn ->
-            TestServer.SSH.start!(ip: unquote(Macro.escape(ip)), daemon: [invalid: 1])
-          end
+        assert_raise_at_call RuntimeError,
+                             """
+                             expected TestServer.SSH instance#{unquote(text)} to start
 
-        assert message = Exception.message(error)
-        assert message =~ "could not start TestServer.SSH instance#{unquote(text)}:\n"
-        assert message =~ ":badarg"
+                             :badarg
+                             """ do
+          TestServer.SSH.start!(ip: unquote(Macro.escape(ip)), daemon: [invalid: 1])
+        end
       end
 
-      test "when start fails with `ip: #{inspect(ip)}` and `:port` set" do
+      test "when start fails with `ip: #{inspect(ip)}` and `:port`" do
         instance = TestServer.SSH.start!(ip: unquote(Macro.escape(ip)))
         port = instance |> TestServer.SSH.Instance.options() |> Keyword.fetch!(:port)
 
-        error =
-          assert_raise RuntimeError, fn ->
-            TestServer.SSH.start!(port: port, ip: unquote(Macro.escape(ip)))
-          end
+        assert_raise_at_call RuntimeError,
+                             """
+                             expected TestServer.SSH instance#{unquote(text_port)}#{port} to start
 
-        assert Exception.message(error) =~
-                 "could not start TestServer.SSH instance#{unquote(text_port)}#{port}:"
+                             :eaddrinuse
+                             """ do
+          TestServer.SSH.start!(port: port, ip: unquote(Macro.escape(ip)))
+        end
       end
     end
   end
 
   describe "stop/1" do
-    test "when instance not running" do
-      assert_raise RuntimeError, "expected TestServer.SSH.Instance to be running", fn ->
+    test "when no instance running" do
+      assert_raise_at_call RuntimeError,
+                           "expected TestServer.SSH.Instance to be running" do
         TestServer.SSH.stop()
       end
-
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.SSH\.Instance \#PID\<[0-9.]+\> to be running, but it was stopped at:/,
-                   fn ->
-                     instance = TestServer.SSH.start!()
-                     :ok = TestServer.SSH.stop()
-
-                     TestServer.SSH.stop(instance)
-                   end
     end
 
-    test "with multiple instances" do
-      {:ok, instance_1} = TestServer.SSH.start()
-      {:ok, _instance_2} = TestServer.SSH.start()
+    test "with stopped instance" do
+      instance = TestServer.SSH.start!()
 
-      assert_raise RuntimeError,
-                   ~r/expected exactly one instance to be running, but got multiple instances; pass the instance to TestServer\.SSH\.stop\/1/,
-                   fn -> TestServer.SSH.stop() end
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.stop()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        TestServer.SSH.stop(instance)
+      end
+    end
+
+    test "when multiple instances are running" do
+      {{:ok, instance_1}, start_stacktrace_entry_1} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.start()
+        end
+
+      {{:ok, instance_2}, start_stacktrace_entry_2} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.start()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one instance to be running, got 2
+
+                           Pass the instance to #{format_mfa(TestServer.SSH, :stop, 1)} when running multiple instances.
+
+                           The following instances are currently running:
+
+                             #1: #{TestServer.format_instance(instance_1)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_1)}
+
+                             #2: #{TestServer.format_instance(instance_2)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_2)}
+                           """ do
+        TestServer.SSH.stop()
+      end
 
       assert TestServer.SSH.stop(instance_1) == :ok
       assert TestServer.SSH.stop() == :ok
     end
 
     test "stops" do
-      {TestServer.SSH, instance_pid} = TestServer.SSH.start!()
+      instance = TestServer.SSH.start!()
+      {TestServer.SSH, instance_pid} = instance
       address = TestServer.SSH.address()
 
       assert TestServer.SSH.stop() == :ok
@@ -558,28 +658,58 @@ defmodule TestServer.SSHTest do
   end
 
   describe "address/2" do
-    test "when instance not running" do
-      assert_raise RuntimeError, "expected TestServer.SSH.Instance to be running", fn ->
+    test "when no instance running" do
+      assert_raise_at_call RuntimeError,
+                           "expected TestServer.SSH.Instance to be running" do
         TestServer.SSH.address()
       end
-
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.SSH\.Instance \#PID\<[0-9.]+\> to be running, but it was stopped at:/,
-                   fn ->
-                     instance = TestServer.SSH.start!()
-                     :ok = TestServer.SSH.stop()
-
-                     TestServer.SSH.address(instance)
-                   end
     end
 
-    test "with multiple instances" do
-      instance_1 = TestServer.SSH.start!()
-      instance_2 = TestServer.SSH.start!()
+    test "with stopped instance" do
+      instance = TestServer.SSH.start!()
 
-      assert_raise RuntimeError,
-                   ~r/expected exactly one instance to be running, but got multiple instances; pass the instance to TestServer\.SSH\.address\/2/,
-                   fn -> TestServer.SSH.address() end
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.stop()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        TestServer.SSH.address(instance)
+      end
+    end
+
+    test "when multiple instances are running" do
+      {instance_1, start_stacktrace_entry_1} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.start!()
+        end
+
+      {instance_2, start_stacktrace_entry_2} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.start!()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one instance to be running, got 2
+
+                           Pass the instance to #{format_mfa(TestServer.SSH, :address, 2)} when running multiple instances.
+
+                           The following instances are currently running:
+
+                             #1: #{TestServer.format_instance(instance_1)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_1)}
+
+                             #2: #{TestServer.format_instance(instance_2)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_2)}
+                           """ do
+        TestServer.SSH.address()
+      end
 
       refute TestServer.SSH.address(instance_1) == TestServer.SSH.address(instance_2)
     end
@@ -587,26 +717,26 @@ defmodule TestServer.SSHTest do
     test "with invalid options" do
       TestServer.SSH.start!()
 
-      assert_raise ArgumentError, ~r/unknown keys/, fn ->
+      assert_raise_at_call ArgumentError,
+                           ~r/unknown keys \[:ip\] in \[ip: \{127, 0, 0, 2\}\]/ do
         TestServer.SSH.address(ip: {127, 0, 0, 2})
       end
-    end
-
-    test "returns" do
-      TestServer.SSH.start!()
-
-      assert {"localhost", port} = TestServer.SSH.address()
-      assert is_integer(port)
     end
 
     test "with invalid `:host` option" do
       TestServer.SSH.start!()
 
-      assert_raise ArgumentError,
-                   ~r/expected :host to be a binary, got: :invalid/,
-                   fn ->
-                     TestServer.SSH.address(host: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :host to be a binary, got: :invalid" do
+        TestServer.SSH.address(host: :invalid)
+      end
+    end
+
+    test "returns" do
+      instance = TestServer.SSH.start!()
+      port = instance |> TestServer.SSH.Instance.options() |> Keyword.fetch!(:port)
+
+      assert TestServer.SSH.address() == {"localhost", port}
     end
 
     private_inet_ip = Application.compile_env(:test_server, :private_inet_ip)
@@ -624,7 +754,7 @@ defmodule TestServer.SSHTest do
         :ok = TestServer.SSH.handle()
         ip = instance |> TestServer.SSH.Instance.options() |> Keyword.fetch!(:ip)
 
-        assert address = TestServer.SSH.address(host: "example.test")
+        address = TestServer.SSH.address(host: "example.test")
 
         assert ip == unquote(Macro.escape(bind_ip))
         assert {host, port} = address
@@ -641,23 +771,93 @@ defmodule TestServer.SSHTest do
     end
   end
 
-  describe "channel/2" do
-    test "when instance not running" do
-      instance = TestServer.SSH.start!()
-      :ok = TestServer.SSH.stop()
-
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.SSH\.Instance \#PID\<[0-9.]+\> to be running, but it was stopped at:/,
-                   fn -> TestServer.SSH.channel(instance, []) end
+  describe "host_keys/1" do
+    test "when no instance running" do
+      assert_raise_at_call RuntimeError,
+                           "expected TestServer.SSH.Instance to be running" do
+        TestServer.SSH.host_keys()
+      end
     end
 
-    test "with multiple instances" do
-      {:ok, instance_1} = TestServer.SSH.start()
-      {:ok, _instance_2} = TestServer.SSH.start()
+    test "with stopped instance" do
+      instance = TestServer.SSH.start!()
 
-      assert_raise RuntimeError,
-                   ~r/expected exactly one instance to be running, but got multiple instances; pass the instance to TestServer\.SSH\.channel\/2/,
-                   fn -> TestServer.SSH.channel() end
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.stop()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        TestServer.SSH.host_keys(instance)
+      end
+    end
+
+    test "when instance running with `:host_keys` function" do
+      {:ok, instance} =
+        TestServer.SSH.start(
+          host_keys: fn _algorithm, _daemon_options ->
+            {:ok, :public_key.generate_key({:rsa, 2_048, 65_537})}
+          end
+        )
+
+      assert_raise_at_call RuntimeError,
+                           "expected #{TestServer.format_instance(instance)} to have host keys, but it was started with `:host_keys` option containing a function" do
+        TestServer.SSH.host_keys()
+      end
+    end
+  end
+
+  describe "channel/2" do
+    test "with stopped instance" do
+      instance = TestServer.SSH.start!()
+
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.stop()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        TestServer.SSH.channel(instance)
+      end
+    end
+
+    test "when multiple instances are running" do
+      {{:ok, instance_1}, start_stacktrace_entry_1} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.start()
+        end
+
+      {{:ok, instance_2}, start_stacktrace_entry_2} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.start()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one instance to be running, got 2
+
+                           Pass the instance to #{format_mfa(TestServer.SSH, :channel, 2)} when running multiple instances.
+
+                           The following instances are currently running:
+
+                             #1: #{TestServer.format_instance(instance_1)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_1)}
+
+                             #2: #{TestServer.format_instance(instance_2)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_2)}
+                           """ do
+        TestServer.SSH.channel()
+      end
 
       assert TestServer.SSH.channel(instance_1, [])
 
@@ -665,64 +865,116 @@ defmodule TestServer.SSHTest do
     end
 
     test "with invalid options" do
-      assert_raise ArgumentError, ~r/unknown keys/, fn ->
+      assert_raise_at_call ArgumentError,
+                           ~r/unknown keys \[:invalid\] in \[invalid: :option\]/ do
         TestServer.SSH.channel(invalid: :option)
       end
 
-      assert_raise ArgumentError,
-                   ~r/expected :messages to be :all or a list, got: :invalid/,
-                   fn ->
-                     TestServer.SSH.channel(messages: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :messages to be :all or a list, got: :invalid" do
+        TestServer.SSH.channel(messages: :invalid)
+      end
 
-      assert_raise ArgumentError,
-                   ~r/expected :messages to contain only \[:exec, :data, :env, :pty, :shell, :eof\], got: \[:invalid\]/,
-                   fn -> TestServer.SSH.channel(messages: [:invalid]) end
+      assert_raise_at_call ArgumentError,
+                           "expected :messages to contain only [:exec, :data, :env, :pty, :shell, :eof], got: [:invalid]" do
+        TestServer.SSH.channel(messages: [:invalid])
+      end
     end
 
-    test "when no channel up message received" do
+    test "when no channel up message is received" do
       defmodule ChannelNoChannelUpMessageTest do
         use ExUnit.Case
 
         test "fails" do
-          TestServer.SSH.channel()
+          {_instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.start!(log: false)
+            end
+
+          {_channel, channel_stacktrace_entry_1} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.channel()
+            end
+
+          {_channel, channel_stacktrace_entry_2} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.channel()
+            end
 
           assert {:ok, conn} = SSHClient.connect(TestServer.SSH.address())
           assert {:ok, _channel_id} = SSHClient.session_channel(conn)
+
+          send(__MODULE__, {:start, start_stacktrace_entry})
+          send(__MODULE__, {:channel, channel_stacktrace_entry_1})
+          send(__MODULE__, {:channel, channel_stacktrace_entry_2})
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      Process.register(self(), ChannelNoChannelUpMessageTest)
 
-      assert io =~
-               ~r/expected all channels on TestServer\.SSH\.Instance \#PID\<[0-9.]+\> to be used, but some were not:/
+      assert io = assert_test_run_failure()
+      assert_received {:start, start_stacktrace_entry}
+      assert_received {:channel, channel_stacktrace_entry_1}
+      assert_received {:channel, channel_stacktrace_entry_2}
+
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected all channels to be used before the test ended
+
+                               #1: #{format_stacktrace_entry(channel_stacktrace_entry_1)}
+                               #2: #{format_stacktrace_entry(channel_stacktrace_entry_2)}
+                             """,
+                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
     end
 
-    test "when receiving unexpected channel up message" do
+    test "when receiving an unexpected channel up message" do
       defmodule ChannelTooManyChannelUpMessagesTest do
         use ExUnit.Case
 
         test "fails" do
-          TestServer.SSH.start!(log: false)
+          {_instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.start!(log: false)
+            end
 
           assert {:ok, conn} = SSHClient.connect(TestServer.SSH.address())
-          assert {:ok, channel_id_1} = SSHClient.session_channel(conn)
-          assert {:error, :closed} = SSHClient.exec(conn, channel_id_1, "ping")
+          assert {:ok, channel_id} = SSHClient.session_channel(conn)
+          assert {:error, :closed} = SSHClient.exec(conn, channel_id, "ping")
+
+          send(__MODULE__, {:start, start_stacktrace_entry})
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "No channels registered."
-      refute io =~ "The following channels were registered:"
+      Process.register(self(), ChannelTooManyChannelUpMessagesTest)
+
+      assert io = assert_test_run_failure()
+      assert_received {:start, start_stacktrace_entry}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected an available channel
+
+        The channel up request is rejected because there are no available channels.
+        """
+
+      assert_test_failure_io io, expected_message,
+        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
     end
 
-    test "when receiving unexpected channel up message after used channels" do
+    test "when receiving an unexpected channel up message after all channels are used" do
       defmodule ChannelTooManyChannelUpMessagesAfterUsedTest do
         use ExUnit.Case
 
         test "fails" do
-          TestServer.SSH.start!(log: false)
-          TestServer.SSH.handle()
+          {_instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.start!(log: false)
+            end
+
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle()
+            end
 
           assert {:ok, conn} = SSHClient.connect(TestServer.SSH.address())
           assert {:ok, channel_id_1} = SSHClient.session_channel(conn)
@@ -733,12 +985,27 @@ defmodule TestServer.SSHTest do
                    SSHClient.receive_until_closed(conn, channel_id_1)
 
           assert SSHClient.exec(conn, channel_id_2, "ping") == {:error, :closed}
+
+          send(__MODULE__, {:start, start_stacktrace_entry})
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      refute io =~ "No channels registered."
-      assert io =~ "The following channels were registered:"
+      Process.register(self(), ChannelTooManyChannelUpMessagesAfterUsedTest)
+
+      assert io = assert_test_run_failure()
+      assert_received {:start, start_stacktrace_entry}
+      assert_received {:handle, handle_stacktrace_entry}
+
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected an available channel
+
+                             The channel up request is rejected because there are no available channels. The following channels were registered:
+
+                               #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
+                             """,
+                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
     end
 
     test "with multiple channels" do
@@ -824,7 +1091,7 @@ defmodule TestServer.SSHTest do
 
       TestServer.SSH.handle(channel,
         to: fn msg, _state ->
-          flunk("Handler should not be called for ignored message: #{inspect(msg)}")
+          flunk("expected handler to not be called for #{inspect(msg)}")
         end
       )
 
@@ -842,92 +1109,175 @@ defmodule TestServer.SSHTest do
   end
 
   describe "handle/2" do
-    test "with multiple instances" do
-      TestServer.SSH.start!()
-      TestServer.SSH.start!()
+    test "with stopped instance" do
+      channel = TestServer.SSH.channel()
+      {instance, _channel_ref} = channel
 
-      assert_raise RuntimeError,
-                   ~r/expected exactly one instance to be running, but got multiple instances; pass the instance to TestServer\.SSH\.handle\/2/,
-                   fn -> TestServer.SSH.handle() end
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.stop()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        TestServer.SSH.handle(channel)
+      end
+    end
+
+    test "when multiple instances are running" do
+      {instance_1, start_stacktrace_entry_1} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.start!()
+        end
+
+      {instance_2, start_stacktrace_entry_2} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.start!()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one instance to be running, got 2
+
+                           Pass the instance to #{format_mfa(TestServer.SSH, :handle, 2)} when running multiple instances.
+
+                           The following instances are currently running:
+
+                             #1: #{TestServer.format_instance(instance_1)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_1)}
+
+                             #2: #{TestServer.format_instance(instance_2)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_2)}
+                           """ do
+        TestServer.SSH.handle()
+      end
     end
 
     test "with multiple channels" do
-      TestServer.SSH.channel()
-      TestServer.SSH.channel()
+      {_channel_1, channel_stacktrace_entry_1} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.channel()
+        end
 
-      assert_raise RuntimeError,
-                   ~r/expected exactly one channel to be available, but got multiple channels; pass the channel to TestServer\.SSH\.handle\/2/,
-                   fn -> TestServer.SSH.handle() end
+      {_channel_2, channel_stacktrace_entry_2} =
+        with_call_stacktrace_entry do
+          TestServer.SSH.channel()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one channel to be registered, got 2
+
+                           Pass the channel to TestServer.SSH.handle/2 when registering multiple channels.
+
+                           The following channels are registered:
+
+                             #1: #{format_stacktrace_entry(channel_stacktrace_entry_1)}
+                             #2: #{format_stacktrace_entry(channel_stacktrace_entry_2)}
+                           """ do
+        TestServer.SSH.handle()
+      end
 
       TestServer.SSH.stop()
     end
 
-    test "when channel instance not running" do
-      channel = TestServer.SSH.channel()
-      :ok = TestServer.SSH.stop()
-
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.SSH\.Instance \#PID\<[0-9.]+\> to be running, but it was stopped at:/,
-                   fn -> TestServer.SSH.handle(channel) end
-    end
-
     test "when channel doesn't exist" do
       instance = TestServer.SSH.start!()
-      channel = {instance, make_ref()}
+      channel_ref = make_ref()
+      channel = {instance, channel_ref}
 
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.SSH\.Instance \#PID\<[0-9.]+\> to have a channel registered under \#Reference\<[0-9.]+\>/,
-                   fn -> TestServer.SSH.handle(channel) end
+      assert_raise_at_call RuntimeError,
+                           "expected #{TestServer.format_instance(instance)} to have a channel registered under #{inspect(channel_ref)}" do
+        TestServer.SSH.handle(channel)
+      end
     end
 
     test "with invalid options" do
-      assert_raise ArgumentError, ~r/unknown keys/, fn ->
+      assert_raise_at_call ArgumentError,
+                           ~r/unknown keys \[:invalid\] in \[invalid: :option\]/ do
         TestServer.SSH.handle(invalid: :option)
       end
 
-      assert_raise ArgumentError,
-                   ~r/expected :match to be a 2-arity function, got: :invalid/,
-                   fn ->
-                     TestServer.SSH.handle(match: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :match to be a 2-arity function, got: :invalid" do
+        TestServer.SSH.handle(match: :invalid)
+      end
 
-      assert_raise ArgumentError,
-                   ~r/expected :match to be a 2-arity function, got: #Function/,
-                   fn ->
-                     TestServer.SSH.handle(match: fn _state -> true end)
-                   end
+      match_fn = fn _state -> true end
 
-      assert_raise ArgumentError,
-                   ~r/expected :to to be a 2 or 3-arity function, got: :invalid/,
-                   fn ->
-                     TestServer.SSH.handle(to: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :match to be a 2-arity function, got: #{inspect(match_fn)}" do
+        TestServer.SSH.handle(match: match_fn)
+      end
 
-      assert_raise ArgumentError,
-                   ~r/expected :to to be a 2 or 3-arity function, got: #Function/,
-                   fn ->
-                     TestServer.SSH.handle(to: fn state -> {:ok, state} end)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :to to be a 2 or 3-arity function, got: :invalid" do
+        TestServer.SSH.handle(to: :invalid)
+      end
+
+      to_fn = fn state -> {:ok, state} end
+
+      assert_raise_at_call ArgumentError,
+                           "expected :to to be a 2 or 3-arity function, got: #{inspect(to_fn)}" do
+        TestServer.SSH.handle(to: to_fn)
+      end
 
       TestServer.SSH.stop()
     end
 
     test "when no message received" do
-      defmodule HandleNoMessageReceivedTest do
+      defmodule HandleNoMessageTest do
         use ExUnit.Case
 
         test "fails" do
-          TestServer.SSH.handle()
+          {_instance, handle_stacktrace_entry_1} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle()
+            end
+
+          {_instance, handle_stacktrace_entry_2} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle()
+            end
 
           assert {:ok, conn} = SSHClient.connect(TestServer.SSH.address())
           assert {:ok, _channel_id} = SSHClient.session_channel(conn)
+
+          send(__MODULE__, {:handle, handle_stacktrace_entry_1})
+          send(__MODULE__, {:handle, handle_stacktrace_entry_2})
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      Process.register(self(), HandleNoMessageTest)
 
-      assert io =~
-               ~r/expected TestServer\.SSH\.Instance \#PID\<[0-9.]+\> to receive a message for these handlers before the test ended:/
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry_1}
+      assert_received {:handle, handle_stacktrace_entry_2}
+
+      {_io, [start, start_bang, operation, _caller]} =
+        assert_test_failure_io io,
+                               """
+                               ** (RuntimeError) expected to receive a message before the test ended
+
+                               The following handlers are active:
+
+                                 #1: #{format_stacktrace_entry(handle_stacktrace_entry_1)}
+                                 #2: #{format_stacktrace_entry(handle_stacktrace_entry_2)}
+                               """,
+                               stacktrace: [
+                                 _start,
+                                 _start!,
+                                 _handle,
+                                 ^{:test, handle_stacktrace_entry_1}
+                               ]
+
+      assert String.ends_with?(start, " TestServer.SSH.start/1")
+      assert String.ends_with?(start_bang, " TestServer.SSH.start!/1")
+      assert String.ends_with?(operation, " TestServer.SSH.handle/1")
     end
 
     test "when receiving unexpected message" do
@@ -936,22 +1286,39 @@ defmodule TestServer.SSHTest do
 
         test "fails" do
           TestServer.SSH.start!(log: false)
-          TestServer.SSH.channel()
+
+          {_channel, channel_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.channel()
+            end
+
+          # Other channel's handlers should not show up in the error
+          :ok = TestServer.SSH.handle(TestServer.SSH.channel())
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
+          send(__MODULE__, {:channel, channel_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleUnexpectedMessageTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "received an unexpected SSH message"
-      assert io =~ "No active handlers."
-      refute io =~ "The following handlers have been processed:"
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:channel, channel_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected a handler to match message {:exec, 0, true, ~c"ping"}
+
+        There are no active handlers.
+        """
+
+      assert_test_failure_io io, expected_message,
+        stacktrace: [^{:test, channel_stacktrace_entry}]
+
+      assert data == expected_message
     end
 
     test "when receiving unexpected message before all handlers are processed" do
@@ -960,25 +1327,38 @@ defmodule TestServer.SSHTest do
 
         test "fails" do
           TestServer.SSH.start!(log: false)
-          TestServer.SSH.handle(match: fn _message, _state -> false end)
+
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle(match: fn _message, _state -> false end)
+            end
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
-          send(__MODULE__, {:data, data})
           :ok = TestServer.SSH.stop()
+
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
+          send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleUnexpectedMessageBeforeProcessedTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "received an unexpected SSH message"
-      assert io =~ "Active handlers:"
-      refute io =~ "The following handlers have been processed:"
-      assert io =~ ~r/test\/test_server\/ssh_test\.exs:\d+/
-      assert io =~ "HandleUnexpectedMessageBeforeProcessedTest.\"test fails\"/1"
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
       assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+
+      expected_message =
+        """
+        ** (RuntimeError) expected a handler to match message {:exec, 0, true, ~c"ping"}
+
+        The following handlers are active:
+
+          #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
+        """
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "when receiving unexpected message after all handlers are processed" do
@@ -987,7 +1367,11 @@ defmodule TestServer.SSHTest do
 
         test "fails" do
           TestServer.SSH.start!(log: false)
-          TestServer.SSH.handle()
+
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle()
+            end
 
           assert {:ok, conn, channel_id} = unquote(__MODULE__).ssh_shell()
           assert SSHClient.send(conn, channel_id, "first") == :ok
@@ -997,17 +1381,78 @@ defmodule TestServer.SSHTest do
           assert {:ok, %{data: data, exit_status: 1}} =
                    SSHClient.receive_until_closed(conn, channel_id)
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleUnexpectedMessageAfterProcessedTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "received an unexpected SSH message"
-      assert io =~ "The following handlers have been processed:"
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected a handler to match message {:data, 0, 0, "second"}
+
+        The following handlers have been processed:
+
+          #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
+        """
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
+    end
+
+    test "when `:match` function raises exception" do
+      defmodule HandleMatchFunctionRaiseTest do
+        use ExUnit.Case
+
+        test "fails" do
+          TestServer.SSH.start!(log: false)
+
+          {match, match_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              fn {:exec, _channel_id, _want_reply, _command}, _state -> raise "boom" end
+            end
+
+          TestServer.SSH.handle(match: match)
+
+          assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
+
+          send(__MODULE__, {:match, match_stacktrace_entry})
+          send(__MODULE__, {:data, data})
+        end
+      end
+
+      Process.register(self(), HandleMatchFunctionRaiseTest)
+
+      assert io = assert_test_run_failure()
+      assert_received {:data, data}
+      assert_received {:match, match_stacktrace_entry}
+
+      expected_messsage = "** (RuntimeError) boom"
+
+      assert_test_failure_io io, expected_messsage,
+        stacktrace: [^match_stacktrace_entry | _full_stacktrace]
+
+      assert data == expected_messsage
+    end
+
+    test "with `:match` function" do
+      TestServer.SSH.handle(
+        match: fn {:data, _channel_id, _type, data}, _state -> data == "first" end,
+        to: fn _frame, state -> {:reply, "pong", state} end
+      )
+
+      TestServer.SSH.handle(to: fn _frame, state -> {:reply, "second", state} end)
+
+      assert {:ok, conn, channel_id} = ssh_shell()
+      assert SSHClient.send(conn, channel_id, "second") == :ok
+      assert SSHClient.receive_data(conn, channel_id) == {:ok, "second"}
+      assert SSHClient.send(conn, channel_id, "first") == :ok
+      assert SSHClient.receive_data(conn, channel_id) == {:ok, "pong"}
     end
 
     test "with `:to` 3-arity function raising exception" do
@@ -1016,21 +1461,39 @@ defmodule TestServer.SSHTest do
 
         test "fails" do
           TestServer.SSH.start!(log: false)
-          TestServer.SSH.handle(to: fn _msg, _connection, _state -> raise "boom" end)
+
+          {to, to_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              fn _msg, _connection, _state -> raise "boom" end
+            end
+
+          TestServer.SSH.handle(to: to)
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
+          send(__MODULE__, {:to, to_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleTo3ArityFunctionRaiseTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "(RuntimeError) boom"
-      assert io =~ "anonymous fn/3 in TestServer.SSHTest.HandleTo3ArityFunctionRaiseTest"
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:to, to_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_messsage = "** (RuntimeError) boom"
+
+      {_io, stacktrace} =
+        assert_test_failure_io io, expected_messsage,
+          stacktrace: [^to_stacktrace_entry | _full_stacktrace]
+
+      assert Enum.any?(
+               stacktrace,
+               &String.ends_with?(&1, " TestServer.SSH.Instance.try_run_handler/5")
+             )
+
+      assert data == expected_messsage
     end
 
     test "with `:to` 3-arity function with invalid response" do
@@ -1039,21 +1502,39 @@ defmodule TestServer.SSHTest do
 
         test "fails" do
           TestServer.SSH.start!(log: false)
-          TestServer.SSH.handle(to: fn _msg, _connection, _state -> :invalid end)
+
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle(to: fn _msg, _connection, _state -> :invalid end)
+            end
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleTo3ArityFunctionInvalidResponseTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "(RuntimeError) expected callback response to be one of:"
-      assert io =~ "Got: :invalid"
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_messsage =
+        """
+        ** (RuntimeError) expected valid callback response, got: :invalid
+
+        Expected one of:
+
+          - {:ok, state}
+          - {:stop, channel_id, state}
+        """
+
+      assert_test_failure_io io, expected_messsage,
+        stacktrace: [^{:test, handle_stacktrace_entry}]
+
+      assert data == expected_messsage
     end
 
     test "with `:to` 3-arity function returning `{:ok, state}` response" do
@@ -1104,21 +1585,33 @@ defmodule TestServer.SSHTest do
 
         test "fails" do
           TestServer.SSH.start!(log: false)
-          TestServer.SSH.handle(to: fn _msg, _state -> raise "boom" end)
+
+          {to, to_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              fn _msg, _state -> raise "boom" end
+            end
+
+          TestServer.SSH.handle(to: to)
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
+          send(__MODULE__, {:to, to_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleTo2ArityFunctionRaiseTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "(RuntimeError) boom"
-      assert io =~ "anonymous fn/2 in TestServer.SSHTest.HandleTo2ArityFunctionRaiseTest"
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:data, data}
+      assert_received {:to, to_stacktrace_entry}
+
+      expected_messsage = "** (RuntimeError) boom"
+
+      assert_test_failure_io io, expected_messsage,
+        stacktrace: [^to_stacktrace_entry | _full_stacktrace]
+
+      assert data == expected_messsage
     end
 
     test "with `:to` 2-arity function with invalid response" do
@@ -1127,21 +1620,41 @@ defmodule TestServer.SSHTest do
 
         test "fails" do
           TestServer.SSH.start!(log: false)
-          TestServer.SSH.handle(to: fn _msg, _state -> :invalid end)
+
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle(to: fn _msg, _state -> :invalid end)
+            end
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleTo2ArityFunctionInvalidResponseTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "(RuntimeError) expected callback response to be one of:"
-      assert io =~ "Got: :invalid"
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_messsage =
+        """
+        ** (RuntimeError) expected valid callback response, got: :invalid
+
+        Expected one of:
+
+          - {:reply, data, state}
+          - {:reply, {data, options}, state}
+          - {:ok, state}
+          - {:ok, options, state}
+        """
+
+      assert_test_failure_io io, expected_messsage,
+        stacktrace: [^{:test, handle_stacktrace_entry}]
+
+      assert data == expected_messsage
     end
 
     test "with `:to` 2-arity function with `{:reply, data, state}` response" do
@@ -1163,9 +1676,9 @@ defmodule TestServer.SSHTest do
              ]
     end
 
-    test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response" do
-      test_pid = self()
-
+    test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response", %{
+      test_pid: test_pid
+    } do
       TestServer.SSH.handle(
         to: fn _msg, state ->
           # This is to ensure we receive this message before we send close
@@ -1212,27 +1725,81 @@ defmodule TestServer.SSHTest do
         test "fails" do
           TestServer.SSH.start!(log: false)
 
-          TestServer.SSH.handle(
-            to: fn _msg, state ->
-              {:reply, {"pong", invalid: :option}, state}
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle(
+                to: fn _msg, state ->
+                  {:reply, {"pong", :invalid}, state}
+                end
+              )
             end
-          )
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleTo2ArityFunctionInvalidOptionsTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
 
-      assert io =~
-               "(RuntimeError) expected valid options in callback response, got: [invalid: :option]"
+      expected_messsage =
+        """
+        ** (RuntimeError) expected valid options in callback response, got: :invalid
 
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+        Valid options: [:exit_status, :data_type_code, :close]
+        """
+
+      assert_test_failure_io io, expected_messsage,
+        stacktrace: [^{:test, handle_stacktrace_entry}]
+
+      assert data == expected_messsage
+    end
+
+    test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with invalid option keys" do
+      defmodule HandleTo2ArityFunctionInvalidOptionKeysTest do
+        use ExUnit.Case
+
+        test "fails" do
+          TestServer.SSH.start!(log: false)
+
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle(
+                to: fn _msg, state ->
+                  {:reply, {"pong", invalid: :option}, state}
+                end
+              )
+            end
+
+          assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
+
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
+          send(__MODULE__, {:data, data})
+        end
+      end
+
+      Process.register(self(), HandleTo2ArityFunctionInvalidOptionKeysTest)
+
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_messsage =
+        """
+        ** (RuntimeError) expected valid options in callback response, got: [invalid: :option]
+
+        Valid options: [:exit_status, :data_type_code, :close]
+        """
+
+      assert_test_failure_io io, expected_messsage,
+        stacktrace: [^{:test, handle_stacktrace_entry}]
+
+      assert data == expected_messsage
     end
 
     test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with invalid `:close` option" do
@@ -1242,27 +1809,39 @@ defmodule TestServer.SSHTest do
         test "fails" do
           TestServer.SSH.start!(log: false)
 
-          TestServer.SSH.handle(
-            to: fn _msg, state ->
-              {:reply, {"pong", close: :invalid}, state}
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle(
+                to: fn _msg, state ->
+                  {:reply, {"pong", close: :invalid}, state}
+                end
+              )
             end
-          )
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleTo2ArityFunctionInvalidCloseOptionTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
 
-      assert io =~
-               "(RuntimeError) expected valid options in callback response, got: [close: :invalid]"
+      expected_messsage =
+        """
+        ** (RuntimeError) expected valid options in callback response, got: [close: :invalid]
 
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+        Valid options: [:exit_status, :data_type_code, :close]
+        """
+
+      assert_test_failure_io io, expected_messsage,
+        stacktrace: [^{:test, handle_stacktrace_entry}]
+
+      assert data == expected_messsage
     end
 
     test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with invalid `:exit_status` option" do
@@ -1272,27 +1851,39 @@ defmodule TestServer.SSHTest do
         test "fails" do
           TestServer.SSH.start!(log: false)
 
-          TestServer.SSH.handle(
-            to: fn _msg, state ->
-              {:reply, {"pong", exit_status: :invalid}, state}
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle(
+                to: fn _msg, state ->
+                  {:reply, {"pong", exit_status: :invalid}, state}
+                end
+              )
             end
-          )
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleTo2ArityFunctionInvalidExitStatusOptionTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
 
-      assert io =~
-               "(RuntimeError) expected valid options in callback response, got: [exit_status: :invalid]"
+      expected_messsage =
+        """
+        ** (RuntimeError) expected valid options in callback response, got: [exit_status: :invalid]
 
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+        Valid options: [:exit_status, :data_type_code, :close]
+        """
+
+      assert_test_failure_io io, expected_messsage,
+        stacktrace: [^{:test, handle_stacktrace_entry}]
+
+      assert data == expected_messsage
     end
 
     test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with out of range `:exit_status` option" do
@@ -1302,27 +1893,39 @@ defmodule TestServer.SSHTest do
         test "fails" do
           TestServer.SSH.start!(log: false)
 
-          TestServer.SSH.handle(
-            to: fn _msg, state ->
-              {:reply, {"pong", exit_status: 0xFFFF_FFFF + 1}, state}
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle(
+                to: fn _msg, state ->
+                  {:reply, {"pong", exit_status: 0xFFFF_FFFF + 1}, state}
+                end
+              )
             end
-          )
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleTo2ArityFunctionOutOfRangeExitStatusOptionTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
 
-      assert io =~
-               "(RuntimeError) expected valid options in callback response, got: [exit_status: #{0xFFFF_FFFF + 1}]"
+      expected_messsage =
+        """
+        ** (RuntimeError) expected valid options in callback response, got: [exit_status: #{0xFFFF_FFFF + 1}]
 
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+        Valid options: [:exit_status, :data_type_code, :close]
+        """
+
+      assert_test_failure_io io, expected_messsage,
+        stacktrace: [^{:test, handle_stacktrace_entry}]
+
+      assert data == expected_messsage
     end
 
     test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with invalid `:data_type_code` option" do
@@ -1332,27 +1935,39 @@ defmodule TestServer.SSHTest do
         test "fails" do
           TestServer.SSH.start!(log: false)
 
-          TestServer.SSH.handle(
-            to: fn _msg, state ->
-              {:reply, {"pong", data_type_code: :invalid}, state}
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle(
+                to: fn _msg, state ->
+                  {:reply, {"pong", data_type_code: :invalid}, state}
+                end
+              )
             end
-          )
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleTo2ArityFunctionInvalidDataTypeCodeOptionTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
 
-      assert io =~
-               "(RuntimeError) expected valid options in callback response, got: [data_type_code: :invalid]"
+      expected_messsage =
+        """
+        ** (RuntimeError) expected valid options in callback response, got: [data_type_code: :invalid]
 
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+        Valid options: [:exit_status, :data_type_code, :close]
+        """
+
+      assert_test_failure_io io, expected_messsage,
+        stacktrace: [^{:test, handle_stacktrace_entry}]
+
+      assert data == expected_messsage
     end
 
     test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with out of range `:data_type_code` option" do
@@ -1362,27 +1977,39 @@ defmodule TestServer.SSHTest do
         test "fails" do
           TestServer.SSH.start!(log: false)
 
-          TestServer.SSH.handle(
-            to: fn _msg, state ->
-              {:reply, {"pong", data_type_code: 0xFFFF_FFFF + 1}, state}
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.SSH.handle(
+                to: fn _msg, state ->
+                  {:reply, {"pong", data_type_code: 0xFFFF_FFFF + 1}, state}
+                end
+              )
             end
-          )
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleTo2ArityFunctionOutOfRangeDataTypeCodeOptionTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
 
-      assert io =~
-               "(RuntimeError) expected valid options in callback response, got: [data_type_code: #{0xFFFF_FFFF + 1}]"
+      expected_messsage =
+        """
+        ** (RuntimeError) expected valid options in callback response, got: [data_type_code: #{0xFFFF_FFFF + 1}]
 
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
+        Valid options: [:exit_status, :data_type_code, :close]
+        """
+
+      assert_test_failure_io io, expected_messsage,
+        stacktrace: [^{:test, handle_stacktrace_entry}]
+
+      assert data == expected_messsage
     end
 
     test "with `:to` 2-arity function with `{:ok, state}` response" do
@@ -1408,78 +2035,6 @@ defmodule TestServer.SSHTest do
 
       assert {:ok, %{data: nil, exit_status: 0xFFFF_FFFF}} =
                SSHClient.receive_until_closed(conn, channel_id)
-    end
-
-    test "when `:match` function raises exception" do
-      defmodule MatchFunctionRaiseTest do
-        use ExUnit.Case
-
-        test "fails" do
-          TestServer.SSH.start!(log: false)
-
-          TestServer.SSH.handle(
-            match: fn {:exec, _channel_id, _want_reply, _command}, _state ->
-              raise "boom"
-            end
-          )
-
-          assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
-
-          send(__MODULE__, {:data, data})
-        end
-      end
-
-      Process.register(self(), MatchFunctionRaiseTest)
-
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "(RuntimeError) boom"
-      assert io =~ "anonymous fn/2 in TestServer.SSHTest.MatchFunctionRaiseTest"
-      assert_receive {:data, data}
-      assert_io_ssh_data(io, data)
-    end
-
-    test "with `:match` function" do
-      TestServer.SSH.handle(
-        match: fn {:data, _channel_id, _type, data}, _state -> data == "pong" end,
-        to: fn _frame, state -> {:reply, "1", state} end
-      )
-
-      TestServer.SSH.handle(to: fn _frame, state -> {:reply, "2", state} end)
-
-      assert {:ok, conn, channel_id} = ssh_shell()
-      assert SSHClient.send(conn, channel_id, "ping") == :ok
-      assert SSHClient.receive_data(conn, channel_id) == {:ok, "2"}
-      assert SSHClient.send(conn, channel_id, "pong") == :ok
-      assert SSHClient.receive_data(conn, channel_id) == {:ok, "1"}
-    end
-  end
-
-  describe "host_keys/1" do
-    test "when instance not running" do
-      assert_raise RuntimeError, "expected TestServer.SSH.Instance to be running", fn ->
-        TestServer.SSH.host_keys()
-      end
-
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.SSH\.Instance \#PID\<[0-9.]+\> to be running, but it was stopped at:/,
-                   fn ->
-                     instance = TestServer.SSH.start!()
-                     :ok = TestServer.SSH.stop()
-
-                     TestServer.SSH.host_keys(instance)
-                   end
-    end
-
-    test "when instance running with `:host_keys` function" do
-      TestServer.SSH.start(
-        host_keys: fn _algorithm, _daemon_options ->
-          {:ok, :public_key.generate_key({:rsa, 2_048, 65_537})}
-        end
-      )
-
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.SSH\.Instance \#PID\<[0-9.]+\> not to be running with \[host_keys: ...\] option/,
-                   fn -> TestServer.SSH.host_keys() end
     end
   end
 
@@ -1691,17 +2246,5 @@ defmodule TestServer.SSHTest do
     def close(conn, channel_id) do
       :ssh_connection.close(conn, channel_id)
     end
-  end
-
-  defp assert_io_ssh_data(io, message) do
-    assert normalize_exception_message(io) =~ normalize_exception_message(message)
-  end
-
-  defp normalize_exception_message(message) do
-    message
-    |> String.replace(~r/\e\[[0-9;]*[mK]/, "")
-    |> String.replace(~r/\n\s*stacktrace:\s*\n/, "\n")
-    |> String.replace(~r/\s+/, " ")
-    |> String.trim()
   end
 end

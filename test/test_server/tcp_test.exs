@@ -2,52 +2,55 @@ defmodule TestServer.TCPTest do
   use ExUnit.Case
   doctest TestServer.TCP
 
-  import ExUnit.CaptureIO
+  import TestServer.TestHelper
   import ExUnit.CaptureLog
 
   alias __MODULE__.{LogHandler, TCPClient, TLSClient, TLSTransport}
 
   describe "start/1" do
     test "with invalid options" do
-      assert_raise ArgumentError, ~r/unknown keys/, fn ->
+      assert_raise_at_call ArgumentError,
+                           ~r/unknown keys \[:invalid\] in \[invalid: :option\]/ do
         TestServer.TCP.start(invalid: :option)
       end
     end
 
     test "with invalid `:transport` option" do
-      assert_raise ArgumentError,
-                   ~r/expected :transport to be :tcp, :tls, or a non-empty list of those values, got: :invalid/,
-                   fn ->
-                     TestServer.TCP.start(transport: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :transport to be :tcp, :tls, or a non-empty list of those values, got: :invalid" do
+        TestServer.TCP.start(transport: :invalid)
+      end
 
-      assert_raise ArgumentError,
-                   ~r/expected :transport to be :tcp, :tls, or a non-empty list of those values, got: \[\]/,
-                   fn ->
-                     TestServer.TCP.start(transport: [])
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :transport to be :tcp, :tls, or a non-empty list of those values, got: []" do
+        TestServer.TCP.start(transport: [])
+      end
 
-      assert_raise ArgumentError,
-                   ~r/expected :transport to be :tcp, :tls, or a non-empty list of those values, got: \[:tcp, :udp\]/,
-                   fn ->
-                     TestServer.TCP.start(transport: [:tcp, :udp])
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :transport to be :tcp, :tls, or a non-empty list of those values, got: [:tcp, :udp]" do
+        TestServer.TCP.start(transport: [:tcp, :udp])
+      end
     end
 
     test "with invalid `:port` option" do
-      assert_raise ArgumentError,
-                   ~r/expected :port to be an integer from 0 to 65535, got: :invalid/,
-                   fn ->
-                     TestServer.TCP.start(port: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :port to be an integer from 0 to 65535, got: :invalid" do
+        TestServer.TCP.start(port: :invalid)
+      end
     end
 
     test "with invalid `:ip` option" do
-      assert_raise ArgumentError,
-                   ~r/expected :ip to be an IP tuple, :any, or :loopback, got: :invalid/,
-                   fn ->
-                     TestServer.TCP.start(ip: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :ip to be an IP tuple, :any, or :loopback, got: :invalid" do
+        TestServer.TCP.start(ip: :invalid)
+      end
+    end
+
+    test "with invalid `:ipfamily` option" do
+      assert_raise_at_call ArgumentError,
+                           "expected :ipfamily to be one of :inet or :inet6, got: :invalid" do
+        TestServer.TCP.start(ipfamily: :invalid)
+      end
     end
 
     test "with start error" do
@@ -57,7 +60,7 @@ defmodule TestServer.TCPTest do
       assert TestServer.TCP.start(port: port) == {:error, :eaddrinuse}
     end
 
-    test "with multiple instances" do
+    test "when multiple instances are running" do
       {:ok, instance_1} = TestServer.TCP.start()
       {:ok, instance_2} = TestServer.TCP.start()
 
@@ -67,38 +70,6 @@ defmodule TestServer.TCPTest do
       {_, port_2} = TestServer.TCP.address(instance_2)
 
       refute port_1 == port_2
-    end
-
-    test "with `ipfamily: :inet6` option" do
-      instance = TestServer.TCP.start!(ipfamily: :inet6)
-      options = TestServer.TCP.Instance.options(instance)
-      listener_socket = Keyword.fetch!(options, :listener)
-      _connection = TestServer.TCP.connection(instance)
-
-      assert {:ok, {{0, 0, 0, 0, 0, 0, 0, 1}, _port}} = :inet.sockname(listener_socket)
-      assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address(), [:inet6])
-      assert {:ok, {{0, 0, 0, 0, 0, 0, 0, 1}, _port}} = :inet.peername(socket)
-
-      :ok = TestServer.TCP.handle()
-
-      assert TCPClient.send(socket, "ping") == :ok
-      assert TCPClient.receive_data(socket) == {:ok, "ping"}
-    end
-
-    test "with `:ip` option" do
-      instance = TestServer.TCP.start!(ip: {0, 0, 0, 0})
-      options = TestServer.TCP.Instance.options(instance)
-      listener_socket = Keyword.fetch!(options, :listener)
-      _connection = TestServer.TCP.connection(instance)
-
-      assert {:ok, {{0, 0, 0, 0}, _port}} = :inet.sockname(listener_socket)
-      assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
-      assert {:ok, {{127, 0, 0, 1}, _port}} = :inet.peername(socket)
-
-      :ok = TestServer.TCP.handle()
-
-      assert TCPClient.send(socket, "ping") == :ok
-      assert TCPClient.receive_data(socket) == {:ok, "ping"}
     end
 
     test "with `transport: :tls` option" do
@@ -127,7 +98,7 @@ defmodule TestServer.TCPTest do
       assert TLSClient.receive_data(socket) == {:ok, "ping"}
     end
 
-    test "with `transport: :tls` option with `:tls` option with custom certificates" do
+    test "with `transport: :tls` option with `:tls` option with custom TLS key" do
       options = TestServer.put_tls_options([])
       tls = Keyword.fetch!(options, :tls)
       cacerts = Keyword.fetch!(options, :cacerts)
@@ -156,6 +127,38 @@ defmodule TestServer.TCPTest do
       assert TLSClient.receive_data(socket) == {:ok, "ping"}
     end
 
+    test "with `:ip` option" do
+      instance = TestServer.TCP.start!(ip: {0, 0, 0, 0})
+      options = TestServer.TCP.Instance.options(instance)
+      listener_socket = Keyword.fetch!(options, :listener)
+      _connection = TestServer.TCP.connection(instance)
+
+      assert {:ok, {{0, 0, 0, 0}, _port}} = :inet.sockname(listener_socket)
+      assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
+      assert {:ok, {{127, 0, 0, 1}, _port}} = :inet.peername(socket)
+
+      :ok = TestServer.TCP.handle()
+
+      assert TCPClient.send(socket, "ping") == :ok
+      assert TCPClient.receive_data(socket) == {:ok, "ping"}
+    end
+
+    test "with `ipfamily: :inet6` option" do
+      instance = TestServer.TCP.start!(ipfamily: :inet6)
+      options = TestServer.TCP.Instance.options(instance)
+      listener_socket = Keyword.fetch!(options, :listener)
+      _connection = TestServer.TCP.connection(instance)
+
+      assert {:ok, {{0, 0, 0, 0, 0, 0, 0, 1}, _port}} = :inet.sockname(listener_socket)
+      assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address(), [:inet6])
+      assert {:ok, {{0, 0, 0, 0, 0, 0, 0, 1}, _port}} = :inet.peername(socket)
+
+      :ok = TestServer.TCP.handle()
+
+      assert TCPClient.send(socket, "ping") == :ok
+      assert TCPClient.receive_data(socket) == {:ok, "ping"}
+    end
+
     test "with `:listen` option" do
       instance = TestServer.TCP.start!(listen: [:inet6, ip: {0, 0, 0, 0, 0, 0, 0, 0}])
       options = TestServer.TCP.Instance.options(instance)
@@ -170,109 +173,146 @@ defmodule TestServer.TCPTest do
 
         test "succeeds" do
           instance = TestServer.TCP.start!()
+          options = TestServer.TCP.Instance.options(instance)
+          acceptor_pid = Keyword.fetch!(options, :acceptor)
           {_host, port} = TestServer.TCP.address(instance)
 
-          send(__MODULE__, {:server, instance, port})
-
           assert {:error, :eaddrinuse} = :gen_tcp.listen(port, [])
+
+          send(__MODULE__, {:server, acceptor_pid, port})
         end
       end
 
       Process.register(self(), StartEndTest)
 
-      assert capture_io(fn -> assert %{failures: 0} = ExUnit.run() end)
-      assert_receive {:server, {TestServer.TCP, instance_pid}, port}
-      assert monitor = Process.monitor(instance_pid)
-      assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
+      assert_test_run_success()
+      assert_received {:server, acceptor_pid, port}
+      assert monitor = Process.monitor(acceptor_pid)
+      assert_receive {:DOWN, ^monitor, :process, ^acceptor_pid, _reason}
       assert {:ok, socket} = :gen_tcp.listen(port, [])
       assert :ok = :gen_tcp.close(socket)
     end
 
-    test "when instance shuts down" do
+    test "when instance exits" do
       defmodule StartInstanceCrashTest do
         use ExUnit.Case
 
         test "fails" do
-          {TestServer.TCP, instance_pid} = instance = TestServer.TCP.start!()
+          {instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.start!()
+            end
 
-          acceptor_pid =
-            instance
-            |> TestServer.TCP.Instance.options()
-            |> Keyword.fetch!(:acceptor)
-
+          {TestServer.TCP, instance_pid} = instance
+          options = TestServer.TCP.Instance.options(instance)
+          acceptor_pid = Keyword.fetch!(options, :acceptor)
           monitor = Process.monitor(acceptor_pid)
 
-          Process.exit(instance_pid, :shutdown)
-
+          assert Process.exit(instance_pid, :shutdown)
           assert_receive {:DOWN, ^monitor, :process, ^acceptor_pid, _reason}
+
+          send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:start, start_stacktrace_entry})
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      Process.register(self(), StartInstanceCrashTest)
 
-      assert io =~
-               ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it exited with reason:/
+      assert io = assert_test_run_failure()
+      assert_received {:instance, instance}
+      assert_received {:start, start_stacktrace_entry}
 
-      assert io =~ "     shutdown\n"
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
+
+                             shutdown
+                             """,
+                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
     end
 
-    test "when acceptor process crashes" do
+    test "when acceptor process exits" do
       defmodule StartAcceptorProcessCrashTest do
         use ExUnit.Case
 
         test "fails" do
-          {TestServer.TCP, instance_pid} = instance = TestServer.TCP.start!()
+          {instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.start!()
+            end
 
-          acceptor_pid =
-            instance
-            |> TestServer.TCP.Instance.options()
-            |> Keyword.fetch!(:acceptor)
-
+          {TestServer.TCP, instance_pid} = instance
+          options = TestServer.TCP.Instance.options(instance)
+          acceptor_pid = Keyword.fetch!(options, :acceptor)
           monitor = Process.monitor(instance_pid)
 
           assert Process.exit(acceptor_pid, :kill)
           assert_receive {:DOWN, ^monitor, :process, ^instance_pid, {:shutdown, :killed}}
+
+          send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:start, start_stacktrace_entry})
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      Process.register(self(), StartAcceptorProcessCrashTest)
 
-      assert io =~
-               ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it exited with reason:/
+      assert io = assert_test_run_failure()
+      assert_received {:instance, instance}
+      assert_received {:start, start_stacktrace_entry}
 
-      assert io =~ "     shutdown: :killed\n"
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
+
+                             shutdown: :killed
+                             """,
+                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
     end
 
-    test "when socket process crashes" do
+    test "when socket process exits" do
       defmodule StartSocketProcessCrashTest do
         use ExUnit.Case
 
         test "fails" do
-          {TestServer.TCP, instance_pid} = instance = TestServer.TCP.start!()
+          {instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.start!()
+            end
+
+          {TestServer.TCP, instance_pid} = instance
           connection = TestServer.TCP.connection()
           {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           :ok = TestServer.TCP.send(connection)
           {:ok, "ping"} = TCPClient.receive_data(socket)
           [%{owner: owner_pid}] = TestServer.TCP.Instance.connections(instance)
-
           monitor = Process.monitor(instance_pid)
-          true = Process.exit(owner_pid, :kill)
 
+          assert Process.exit(owner_pid, :kill)
           assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
+
+          send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:start, start_stacktrace_entry})
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      Process.register(self(), StartSocketProcessCrashTest)
 
-      assert io =~
-               ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it exited with reason:/
+      assert io = assert_test_run_failure()
+      assert_received {:instance, instance}
+      assert_received {:start, start_stacktrace_entry}
 
-      assert io =~ "     shutdown: :killed\n"
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
+
+                             shutdown: :killed
+                             """,
+                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
     end
 
     @accept_tls [cb_info: {TLSTransport, :tcp, :tcp_closed, :tcp_error, :tcp_passive}]
 
-    test "when started with `transport: :tls` option when transport accept returns error" do
+    test "with `transport: :tls` option when transport accept returns an error" do
       defmodule StartTransportAcceptErrorTest do
         use ExUnit.Case
 
@@ -280,7 +320,12 @@ defmodule TestServer.TCPTest do
 
         test "fails" do
           true = Process.register(self(), TLSTransport)
-          instance = TestServer.TCP.start!(transport: :tls, tls: @accept_tls)
+
+          {instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.start!(transport: :tls, tls: @accept_tls)
+            end
+
           {TestServer.TCP, instance_pid} = instance
           options = TestServer.TCP.Instance.options(instance)
           acceptor_pid = Keyword.fetch!(options, :acceptor)
@@ -291,42 +336,58 @@ defmodule TestServer.TCPTest do
           assert send(acceptor_pid, :before_accept)
           assert_receive {:paused, ^acceptor_pid}
 
-          log =
-            capture_log(fn ->
-              assert :ok = :ssl.close(listener_socket)
+          {reason, log} =
+            with_log(fn ->
+              assert :ssl.close(listener_socket) == :ok
               assert Process.alive?(instance_pid)
-
-              unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket)
-
-              send(acceptor_pid, :continue)
+              assert unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket) == :ok
+              assert send(acceptor_pid, :continue)
 
               assert_receive {:DOWN, ^monitor_acceptor, :process, ^acceptor_pid, reason}
 
               assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid,
                               {:shutdown, ^reason}}
 
-              send(__MODULE__, {:reason, reason})
+              reason
             end)
 
+          send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:start, start_stacktrace_entry})
+          send(__MODULE__, {:reason, reason})
           send(__MODULE__, {:log, log})
         end
       end
 
       Process.register(self(), StartTransportAcceptErrorTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert_receive {:reason, {%RuntimeError{} = error, _stacktrace}}
-      assert Exception.message(error) == "could not accept TCP connection: :einval"
-
-      assert io =~
-               ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it exited with reason:/
-
-      assert io =~ "** (RuntimeError) could not accept TCP connection: :einval"
+      assert io = assert_test_run_failure()
+      assert_received {:instance, instance}
+      assert_received {:start, start_stacktrace_entry}
+      assert_received {:reason, reason}
       assert_received {:log, log}
-      assert log =~ "** (RuntimeError) could not accept TCP connection: :einval"
+
+      expected_message =
+        """
+        ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
+
+        ** (RuntimeError) expected listener to accept socket, got: :einval
+        """
+
+      expected_message_trace = "TestServer.TCP.Server.accept_loop/2"
+
+      expected_log =
+        "** (RuntimeError) expected listener to accept socket, got: :einval"
+
+      assert_test_failure_io io,
+                             ~r/\A#{Regex.escape(String.trim_trailing(expected_message))}.*#{Regex.escape(expected_message_trace)}/s,
+                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+
+      assert log =~ expected_log
+      assert {%RuntimeError{} = error, [{TestServer.TCP.Server, :accept_loop, 2, _} | _]} = reason
+      assert Exception.message(error) == "expected listener to accept socket, got: :einval"
     end
 
-    test "when started with `transport: :tls` option when transport accept returns error when instance died" do
+    test "with `transport: :tls` option when transport accept returns an error after the instance exits" do
       defmodule StartTransportAcceptErrorInstanceDeadTest do
         use ExUnit.Case
 
@@ -334,7 +395,12 @@ defmodule TestServer.TCPTest do
 
         test "fails" do
           true = Process.register(self(), TLSTransport)
-          instance = TestServer.TCP.start!(transport: :tls, tls: @accept_tls)
+
+          {instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.start!(transport: :tls, tls: @accept_tls)
+            end
+
           {TestServer.TCP, instance_pid} = instance
           options = TestServer.TCP.Instance.options(instance)
           acceptor_pid = Keyword.fetch!(options, :acceptor)
@@ -346,14 +412,13 @@ defmodule TestServer.TCPTest do
           assert_receive {:paused, ^acceptor_pid}
           assert Process.exit(instance_pid, :shutdown)
           assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid, :shutdown}
-
-          unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket)
-
-          send(acceptor_pid, :continue)
-
+          assert unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket) == :ok
+          assert send(acceptor_pid, :continue)
           assert_receive {:result, result}
           assert_receive {:DOWN, ^monitor_acceptor, :process, ^acceptor_pid, reason}
 
+          send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:start, start_stacktrace_entry})
           send(__MODULE__, {:result, result})
           send(__MODULE__, {:reason, reason})
         end
@@ -361,17 +426,25 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), StartTransportAcceptErrorInstanceDeadTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert_receive {:result, {:error, :einval}}
-      assert_receive {:reason, {:shutdown, :closed}}
+      assert io = assert_test_run_failure()
+      assert_received {:instance, instance}
+      assert_received {:start, start_stacktrace_entry}
+      assert_received {:result, result}
+      assert_received {:reason, reason}
 
-      assert io =~
-               ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it exited with reason:/
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
-      assert io =~ "     shutdown\n"
+                             shutdown
+                             """,
+                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+
+      assert result == {:error, :einval}
+      assert reason == {:shutdown, :closed}
     end
 
-    test "when started with `transport: :tls` option when transport accept exits" do
+    test "with `transport: :tls` option when transport accept exits" do
       defmodule StartTransportAcceptExitTest do
         use ExUnit.Case
 
@@ -379,7 +452,12 @@ defmodule TestServer.TCPTest do
 
         test "fails" do
           true = Process.register(self(), TLSTransport)
-          instance = TestServer.TCP.start!(transport: :tls, tls: @accept_tls)
+
+          {instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.start!(transport: :tls, tls: @accept_tls)
+            end
+
           {TestServer.TCP, instance_pid} = instance
           options = TestServer.TCP.Instance.options(instance)
           acceptor_pid = Keyword.fetch!(options, :acceptor)
@@ -391,41 +469,48 @@ defmodule TestServer.TCPTest do
           assert send(acceptor_pid, :after_accept)
           assert_receive {:paused, ^acceptor_pid}
 
-          log =
-            capture_log(fn ->
+          {reason, log} =
+            with_log(fn ->
               assert :ok = :ssl.close(listener_socket)
               assert Process.alive?(instance_pid)
-
-              unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket)
-
-              send(acceptor_pid, :continue)
-
+              assert unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket) == :ok
+              assert send(acceptor_pid, :continue)
               assert_receive {:DOWN, ^monitor_acceptor, :process, ^acceptor_pid, reason}
 
               assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid,
                               {:shutdown, ^reason}}
 
-              send(__MODULE__, {:reason, reason})
+              reason
             end)
 
+          send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:start, start_stacktrace_entry})
+          send(__MODULE__, {:reason, reason})
           send(__MODULE__, {:log, log})
         end
       end
 
       Process.register(self(), StartTransportAcceptExitTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert_receive {:reason, {:noproc, {:gen_server, :call, [_tracker, _request, :infinity]}}}
-
-      assert io =~
-               ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it exited with reason:/
-
-      assert io =~ "shutdown: {:noproc, {:gen_server"
+      assert io = assert_test_run_failure()
+      assert_received {:instance, instance}
+      assert_received {:start, start_stacktrace_entry}
+      assert_received {:reason, reason}
       assert_received {:log, log}
+
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
+
+                             shutdown: #{inspect(reason)}
+                             """,
+                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+
       assert log =~ "** (stop) exited in: :gen_server.call"
+      assert {:noproc, {:gen_server, :call, [_tracker, _request, :infinity]}} = reason
     end
 
-    test "when started with `transport: :tls` option when transport accept exits when instance died" do
+    test "with `transport: :tls` option when transport accept exits after the instance exits" do
       defmodule StartTransportAcceptExitInstanceDeadTest do
         use ExUnit.Case
 
@@ -433,7 +518,12 @@ defmodule TestServer.TCPTest do
 
         test "fails" do
           true = Process.register(self(), TLSTransport)
-          instance = TestServer.TCP.start!(transport: :tls, tls: @accept_tls)
+
+          {instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.start!(transport: :tls, tls: @accept_tls)
+            end
+
           {TestServer.TCP, instance_pid} = instance
           options = TestServer.TCP.Instance.options(instance)
           acceptor_pid = Keyword.fetch!(options, :acceptor)
@@ -446,25 +536,33 @@ defmodule TestServer.TCPTest do
           assert_receive {:paused, ^acceptor_pid}
           assert Process.exit(instance_pid, :shutdown)
           assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid, :shutdown}
-
-          unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket)
-
-          send(acceptor_pid, :continue)
-
+          assert unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket) == :ok
+          assert send(acceptor_pid, :continue)
           assert_receive {:DOWN, ^monitor_acceptor, :process, ^acceptor_pid, reason}
+
+          send(__MODULE__, {:instance, instance})
+          send(__MODULE__, {:start, start_stacktrace_entry})
           send(__MODULE__, {:reason, reason})
         end
       end
 
       Process.register(self(), StartTransportAcceptExitInstanceDeadTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert_receive {:reason, {:shutdown, :closed}}
+      assert io = assert_test_run_failure()
+      assert_received {:instance, instance}
+      assert_received {:reason, reason}
 
-      assert io =~
-               ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it exited with reason:/
+      assert_received {:start, start_stacktrace_entry}
 
-      assert io =~ "     shutdown\n"
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
+
+                             shutdown
+                             """,
+                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+
+      assert reason == {:shutdown, :closed}
     end
   end
 
@@ -474,6 +572,12 @@ defmodule TestServer.TCPTest do
       assert is_pid(instance_pid)
     end
 
+    test "when start fails due to server option validation" do
+      assert_raise_at_call ArgumentError do
+        TestServer.TCP.start!(port: :invalid)
+      end
+    end
+
     for {ip, text, text_port} <- [
           {:any, "", " on port "},
           {:loopback, " on localhost", " on localhost:"},
@@ -481,60 +585,93 @@ defmodule TestServer.TCPTest do
           {{0, 0, 0, 0, 0, 0, 0, 1}, " on [::1]", " on [::1]:"}
         ] do
       test "when start fails with `ip: #{inspect(ip)}`" do
-        error =
-          assert_raise RuntimeError, fn ->
-            TestServer.TCP.start!(ip: unquote(Macro.escape(ip)), listen: [invalid: 1])
-          end
+        assert_raise_at_call RuntimeError,
+                             """
+                             expected TestServer.TCP instance#{unquote(text)} to start
 
-        assert Exception.message(error) =~
-                 "could not start TestServer.TCP instance#{unquote(text)}:\n\n:badarg"
+                             :badarg
+                             """ do
+          TestServer.TCP.start!(ip: unquote(Macro.escape(ip)), listen: [invalid: 1])
+        end
       end
 
-      test "when start fails with `ip: #{inspect(ip)}` and `:port` set" do
+      test "when start fails with `ip: #{inspect(ip)}` and `:port`" do
         instance = TestServer.TCP.start!(ip: unquote(Macro.escape(ip)))
         port = instance |> TestServer.TCP.Instance.options() |> Keyword.fetch!(:port)
 
-        error =
-          assert_raise RuntimeError, fn ->
-            TestServer.TCP.start!(port: port, ip: unquote(Macro.escape(ip)))
-          end
+        assert_raise_at_call RuntimeError,
+                             """
+                             expected TestServer.TCP instance#{unquote(text_port)}#{port} to start
 
-        assert Exception.message(error) =~
-                 "could not start TestServer.TCP instance#{unquote(text_port)}#{port}:"
+                             :eaddrinuse
+                             """ do
+          TestServer.TCP.start!(port: port, ip: unquote(Macro.escape(ip)))
+        end
       end
     end
   end
 
   describe "stop/1" do
-    test "when instance not running" do
-      assert_raise RuntimeError, "expected TestServer.TCP.Instance to be running", fn ->
+    test "when no instance running" do
+      assert_raise_at_call RuntimeError,
+                           "expected TestServer.TCP.Instance to be running" do
         TestServer.TCP.stop()
       end
-
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it was stopped at:/,
-                   fn ->
-                     instance = TestServer.TCP.start!()
-                     :ok = TestServer.TCP.stop()
-
-                     TestServer.TCP.stop(instance)
-                   end
     end
 
-    test "with multiple instances" do
-      {:ok, instance_1} = TestServer.TCP.start()
-      {:ok, _instance_2} = TestServer.TCP.start()
+    test "with stopped instance" do
+      instance = TestServer.TCP.start!()
 
-      assert_raise RuntimeError,
-                   ~r/expected exactly one instance to be running, but got multiple instances; pass the instance to TestServer\.TCP\.stop\/1/,
-                   fn -> TestServer.TCP.stop() end
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.stop()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        TestServer.TCP.stop(instance)
+      end
+    end
+
+    test "when multiple instances are running" do
+      {{:ok, instance_1}, start_stacktrace_entry_1} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.start()
+        end
+
+      {{:ok, instance_2}, start_stacktrace_entry_2} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.start()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one instance to be running, got 2
+
+                           Pass the instance to #{format_mfa(TestServer.TCP, :stop, 1)} when running multiple instances.
+
+                           The following instances are currently running:
+
+                             #1: #{TestServer.format_instance(instance_1)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_1)}
+
+                             #2: #{TestServer.format_instance(instance_2)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_2)}
+                           """ do
+        TestServer.TCP.stop()
+      end
 
       assert TestServer.TCP.stop(instance_1) == :ok
       assert TestServer.TCP.stop() == :ok
     end
 
     test "when started with `transport: :tcp` option" do
-      {TestServer.TCP, instance_pid} = instance = TestServer.TCP.start!(transport: :tcp)
+      instance = TestServer.TCP.start!(transport: :tcp)
+      {TestServer.TCP, instance_pid} = instance
       connection = TestServer.TCP.connection()
       address = TestServer.TCP.address()
       {:ok, socket} = TCPClient.connect(address)
@@ -556,7 +693,8 @@ defmodule TestServer.TCPTest do
     end
 
     test "when started with `transport: :tls` option" do
-      {TestServer.TCP, instance_pid} = instance = TestServer.TCP.start!(transport: :tls)
+      instance = TestServer.TCP.start!(transport: :tls)
+      {TestServer.TCP, instance_pid} = instance
       connection = TestServer.TCP.connection()
       address = TestServer.TCP.address()
       tls_options = tls_options()
@@ -581,28 +719,58 @@ defmodule TestServer.TCPTest do
   end
 
   describe "address/2" do
-    test "when instance not running" do
-      assert_raise RuntimeError, "expected TestServer.TCP.Instance to be running", fn ->
+    test "when no instance running" do
+      assert_raise_at_call RuntimeError,
+                           "expected TestServer.TCP.Instance to be running" do
         TestServer.TCP.address()
       end
-
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it was stopped at:/,
-                   fn ->
-                     instance = TestServer.TCP.start!()
-                     :ok = TestServer.TCP.stop()
-
-                     TestServer.TCP.address(instance)
-                   end
     end
 
-    test "with multiple instances" do
-      instance_1 = TestServer.TCP.start!()
-      instance_2 = TestServer.TCP.start!()
+    test "with stopped instance" do
+      instance = TestServer.TCP.start!()
 
-      assert_raise RuntimeError,
-                   ~r/expected exactly one instance to be running, but got multiple instances; pass the instance to TestServer\.TCP\.address\/2/,
-                   fn -> TestServer.TCP.address() end
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.stop()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        TestServer.TCP.address(instance)
+      end
+    end
+
+    test "when multiple instances are running" do
+      {instance_1, start_stacktrace_entry_1} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.start!()
+        end
+
+      {instance_2, start_stacktrace_entry_2} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.start!()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one instance to be running, got 2
+
+                           Pass the instance to #{format_mfa(TestServer.TCP, :address, 2)} when running multiple instances.
+
+                           The following instances are currently running:
+
+                             #1: #{TestServer.format_instance(instance_1)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_1)}
+
+                             #2: #{TestServer.format_instance(instance_2)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_2)}
+                           """ do
+        TestServer.TCP.address()
+      end
 
       refute TestServer.TCP.address(instance_1) == TestServer.TCP.address(instance_2)
     end
@@ -610,26 +778,26 @@ defmodule TestServer.TCPTest do
     test "with invalid options" do
       TestServer.TCP.start!()
 
-      assert_raise ArgumentError, ~r/unknown keys/, fn ->
+      assert_raise_at_call ArgumentError,
+                           ~r/unknown keys \[:ip\] in \[ip: \{127, 0, 0, 2\}\]/ do
         TestServer.TCP.address(ip: {127, 0, 0, 2})
       end
-    end
-
-    test "returns" do
-      TestServer.TCP.start!()
-
-      assert {"localhost", port} = TestServer.TCP.address()
-      assert is_integer(port)
     end
 
     test "with invalid `:host` option" do
       TestServer.TCP.start!()
 
-      assert_raise ArgumentError,
-                   ~r/expected :host to be a binary, got: :invalid/,
-                   fn ->
-                     TestServer.TCP.address(host: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :host to be a binary, got: :invalid" do
+        TestServer.TCP.address(host: :invalid)
+      end
+    end
+
+    test "returns" do
+      instance = TestServer.TCP.start!()
+      port = instance |> TestServer.TCP.Instance.options() |> Keyword.fetch!(:port)
+
+      assert TestServer.TCP.address() == {"localhost", port}
     end
 
     private_inet_ip = Application.compile_env(:test_server, :private_inet_ip)
@@ -647,7 +815,7 @@ defmodule TestServer.TCPTest do
         :ok = TestServer.TCP.handle()
         ip = instance |> TestServer.TCP.Instance.options() |> Keyword.fetch!(:ip)
 
-        assert address = TestServer.TCP.address(host: "example.test")
+        address = TestServer.TCP.address(host: "example.test")
 
         assert ip == unquote(Macro.escape(bind_ip))
         assert {host, port} = address
@@ -664,57 +832,99 @@ defmodule TestServer.TCPTest do
   end
 
   describe "cacerts/1" do
-    test "when instance not running" do
-      assert_raise RuntimeError, "expected TestServer.TCP.Instance to be running", fn ->
+    test "when no instance running" do
+      assert_raise_at_call RuntimeError,
+                           "expected TestServer.TCP.Instance to be running" do
         TestServer.TCP.cacerts()
       end
+    end
 
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it was stopped at:/,
-                   fn ->
-                     instance = TestServer.TCP.start!()
-                     :ok = TestServer.TCP.stop()
+    test "with stopped instance" do
+      instance = TestServer.TCP.start!()
 
-                     TestServer.TCP.cacerts(instance)
-                   end
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.stop()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        TestServer.TCP.cacerts(instance)
+      end
     end
 
     test "when not started with `transport: :tls` option" do
-      TestServer.TCP.start!()
+      instance = TestServer.TCP.start!()
 
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running with \[transport: :tls\] or \[transport: \[:tcp, :tls\]\] option/,
-                   fn -> TestServer.TCP.cacerts() end
+      assert_raise_at_call RuntimeError,
+                           "expected #{TestServer.format_instance(instance)} to be running with [transport: :tls] or [transport: [:tcp, :tls]] option" do
+        TestServer.TCP.cacerts()
+      end
     end
 
-    test "when started with `scheme: :https` option with `:tls` option with custom certificates" do
-      tls_options = [] |> TestServer.put_tls_options() |> Keyword.fetch!(:tls)
+    test "when started with `transport: :tls` option with `:tls` option with custom TLS key" do
+      tls_options =
+        [] |> TestServer.put_tls_options(key_type: {:ec, :secp256r1}) |> Keyword.fetch!(:tls)
 
-      TestServer.TCP.start!(transport: :tls, tls: tls_options)
+      instance = TestServer.TCP.start!(transport: :tls, tls: tls_options)
 
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> not to be running with \[tls: \[cacerts: \.\.\.\]\] option/,
-                   fn -> TestServer.TCP.cacerts() end
+      assert_raise_at_call RuntimeError,
+                           "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with `[tls: ...]` options containing custom TLS key" do
+        TestServer.TCP.cacerts()
+      end
     end
   end
 
-  describe "connection/1" do
-    test "when instance not running" do
+  describe "connection/2" do
+    test "with stopped instance" do
       instance = TestServer.TCP.start!()
-      :ok = TestServer.TCP.stop()
 
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it was stopped at:/,
-                   fn -> TestServer.TCP.connection(instance) end
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.stop()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        TestServer.TCP.connection(instance)
+      end
     end
 
-    test "with multiple instances" do
-      {:ok, instance_1} = TestServer.TCP.start()
-      {:ok, _instance_2} = TestServer.TCP.start()
+    test "when multiple instances are running" do
+      {{:ok, instance_1}, start_stacktrace_entry_1} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.start()
+        end
 
-      assert_raise RuntimeError,
-                   ~r/expected exactly one instance to be running, but got multiple instances; pass the instance to TestServer\.TCP\.connection\/1/,
-                   fn -> TestServer.TCP.connection() end
+      {{:ok, instance_2}, start_stacktrace_entry_2} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.start()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one instance to be running, got 2
+
+                           Pass the instance to #{format_mfa(TestServer.TCP, :connection, 2)} when running multiple instances.
+
+                           The following instances are currently running:
+
+                             #1: #{TestServer.format_instance(instance_1)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_1)}
+
+                             #2: #{TestServer.format_instance(instance_2)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_2)}
+                           """ do
+        TestServer.TCP.connection()
+      end
 
       assert TestServer.TCP.connection(instance_1)
 
@@ -726,14 +936,45 @@ defmodule TestServer.TCPTest do
         use ExUnit.Case
 
         test "fails" do
-          TestServer.TCP.connection()
+          {_connection, connection_stacktrace_entry_1} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.connection()
+            end
+
+          {_connection, connection_stacktrace_entry_2} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.connection()
+            end
+
+          send(__MODULE__, {:connection, connection_stacktrace_entry_1})
+          send(__MODULE__, {:connection, connection_stacktrace_entry_2})
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      Process.register(self(), ConnectionNoSocketReceivedTest)
 
-      assert io =~
-               ~r/expected all connections on TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be used, but some were not:/
+      assert io = assert_test_run_failure()
+      assert_received {:connection, connection_stacktrace_entry_1}
+      assert_received {:connection, connection_stacktrace_entry_2}
+
+      {_io, [start, start_bang, operation, _caller]} =
+        assert_test_failure_io io,
+                               """
+                               ** (RuntimeError) expected all connections to be used before the test ended
+
+                                 #1: #{format_stacktrace_entry(connection_stacktrace_entry_1)}
+                                 #2: #{format_stacktrace_entry(connection_stacktrace_entry_2)}
+                               """,
+                               stacktrace: [
+                                 _start,
+                                 _start!,
+                                 _connection,
+                                 ^{:test, connection_stacktrace_entry_1}
+                               ]
+
+      assert String.ends_with?(start, " TestServer.TCP.start/1")
+      assert String.ends_with?(start_bang, " TestServer.TCP.start!/1")
+      assert String.ends_with?(operation, " TestServer.TCP.connection/0")
     end
 
     test "when receiving an unexpected socket" do
@@ -741,49 +982,83 @@ defmodule TestServer.TCPTest do
         use ExUnit.Case
 
         test "fails" do
-          TestServer.TCP.start!(log: false)
+          {_instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.start!(log: false)
+            end
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert {:ok, data} = TCPClient.receive_data(socket)
 
+          send(__MODULE__, {:start, start_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), ConnectionNoConnectionsTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "received an unexpected TCP connection attempt"
-      assert io =~ "No connections registered."
-      refute io =~ "The following connections were registered:"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:start, start_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected an available connection
+
+        The connection request is rejected because there are no available connections.
+        """
+
+      assert_test_failure_io io, expected_message,
+        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+
+      assert data == expected_message
     end
 
-    test "when receiving unexpected socket after used connections" do
+    test "when receiving an unexpected socket after all connections are used" do
       defmodule ConnectionUnexpectedConnectionAfterUsedTest do
         use ExUnit.Case
 
         test "fails" do
-          TestServer.TCP.start!(log: false)
-          TestServer.TCP.handle()
+          {_instance, start_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.start!(log: false)
+            end
+
+          {_connection, connection_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.connection()
+            end
 
           assert {:ok, _socket_1} = TCPClient.connect(TestServer.TCP.address())
           assert {:ok, socket_2} = TCPClient.connect(TestServer.TCP.address())
           assert {:ok, data} = TCPClient.receive_data(socket_2)
 
+          send(__MODULE__, {:start, start_stacktrace_entry})
+          send(__MODULE__, {:connection, connection_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), ConnectionUnexpectedConnectionAfterUsedTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "received an unexpected TCP connection attempt"
-      refute io =~ "No connections registered."
-      assert io =~ "The following connections were registered:"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:start, start_stacktrace_entry}
+      assert_received {:connection, connection_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected an available connection
+
+        The connection request is rejected because there are no available connections. The following connections were registered:
+
+          #1: #{format_stacktrace_entry(connection_stacktrace_entry)}
+        """
+
+      assert_test_failure_io io, expected_message,
+        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+
+      assert data == expected_message
     end
 
     test "with multiple connections" do
@@ -808,69 +1083,123 @@ defmodule TestServer.TCPTest do
   end
 
   describe "handle/2" do
-    test "with multiple instances" do
-      TestServer.TCP.start!()
-      TestServer.TCP.start!()
+    test "with stopped instance" do
+      instance = TestServer.TCP.start!()
+      connection = TestServer.TCP.connection()
 
-      assert_raise RuntimeError,
-                   ~r/expected exactly one instance to be running, but got multiple instances; pass the instance to TestServer\.TCP\.handle\/2/,
-                   fn -> TestServer.TCP.handle() end
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.stop()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        TestServer.TCP.handle(connection)
+      end
+    end
+
+    test "when multiple instances are running" do
+      {instance_1, start_stacktrace_entry_1} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.start!()
+        end
+
+      {instance_2, start_stacktrace_entry_2} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.start!()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one instance to be running, got 2
+
+                           Pass the instance to #{format_mfa(TestServer.TCP, :handle, 2)} when running multiple instances.
+
+                           The following instances are currently running:
+
+                             #1: #{TestServer.format_instance(instance_1)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_1)}
+
+                             #2: #{TestServer.format_instance(instance_2)}
+                                 started at #{format_stacktrace_entry(start_stacktrace_entry_2)}
+                           """ do
+        TestServer.TCP.handle()
+      end
     end
 
     test "with multiple connections" do
-      TestServer.TCP.connection()
-      TestServer.TCP.connection()
+      {_connection_1, connection_stacktrace_entry_1} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.connection()
+        end
 
-      assert_raise RuntimeError,
-                   ~r/expected exactly one connection to be available, but got multiple connections; pass the connection to TestServer\.TCP\.handle\/2/,
-                   fn -> TestServer.TCP.handle() end
+      {_connection_2, connection_stacktrace_entry_2} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.connection()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected exactly one connection to be registered, got 2
+
+                           Pass the connection to TestServer.TCP.handle/2 when registering multiple connections.
+
+                           The following connections are registered:
+
+                             #1: #{format_stacktrace_entry(connection_stacktrace_entry_1)}
+                             #2: #{format_stacktrace_entry(connection_stacktrace_entry_2)}
+                           """ do
+        TestServer.TCP.handle()
+      end
 
       TestServer.TCP.stop()
     end
 
     test "when connection doesn't exist" do
       instance = TestServer.TCP.start!()
-      connection = {instance, make_ref()}
+      connection_ref = make_ref()
+      connection = {instance, connection_ref}
 
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to have a connection registered under \#Reference\<[0-9.]+\>/,
-                   fn -> TestServer.TCP.handle(connection) end
-    end
-
-    test "when connection instance not running" do
-      connection = TestServer.TCP.connection()
-      :ok = TestServer.TCP.stop()
-
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it was stopped at:/,
-                   fn -> TestServer.TCP.handle(connection) end
+      assert_raise_at_call RuntimeError,
+                           "expected #{TestServer.format_instance(instance)} to have a connection registered under #{inspect(connection_ref)}" do
+        TestServer.TCP.handle(connection)
+      end
     end
 
     test "with invalid options" do
       connection = TestServer.TCP.connection()
 
-      assert_raise ArgumentError, ~r/unknown keys/, fn ->
+      assert_raise_at_call ArgumentError,
+                           ~r/unknown keys \[:invalid\] in \[invalid: :option\]/ do
         TestServer.TCP.handle(connection, invalid: :option)
       end
 
-      assert_raise ArgumentError,
-                   ~r/expected :match to be a 2-arity function, got: :invalid/,
-                   fn ->
-                     TestServer.TCP.handle(connection, match: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :match to be a 2-arity function, got: :invalid" do
+        TestServer.TCP.handle(connection, match: :invalid)
+      end
 
-      assert_raise ArgumentError,
-                   ~r/expected :match to be a 2-arity function, got: #Function/,
-                   fn ->
-                     TestServer.TCP.handle(connection, match: fn state -> {:ok, state} end)
-                   end
+      match_fn = fn _state -> true end
 
-      assert_raise ArgumentError, ~r/expected :to to be a 2-arity function, got: :invalid/, fn ->
+      assert_raise_at_call ArgumentError,
+                           "expected :match to be a 2-arity function, got: #{inspect(match_fn)}" do
+        TestServer.TCP.handle(connection, match: match_fn)
+      end
+
+      assert_raise_at_call ArgumentError,
+                           "expected :to to be a 2-arity function, got: :invalid" do
         TestServer.TCP.handle(connection, to: :invalid)
       end
 
-      assert_raise ArgumentError, ~r/expected :to to be a 2-arity function, got: #Function/, fn ->
-        TestServer.TCP.handle(connection, to: fn state -> {:ok, state} end)
+      to_fn = fn state -> {:ok, state} end
+
+      assert_raise_at_call ArgumentError,
+                           "expected :to to be a 2-arity function, got: #{inspect(to_fn)}" do
+        TestServer.TCP.handle(connection, to: to_fn)
       end
 
       TestServer.TCP.stop()
@@ -881,16 +1210,36 @@ defmodule TestServer.TCPTest do
         use ExUnit.Case
 
         test "fails" do
-          TestServer.TCP.handle()
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.handle()
+            end
 
           assert {:ok, _socket} = TCPClient.connect(TestServer.TCP.address())
+
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      Process.register(self(), HandleNoDataTest)
 
-      assert io =~
-               ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to receive data for these handlers before the test ended:/
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected to receive data before the test ended
+
+                             The following handlers are active:
+
+                               #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
+                             """,
+                             stacktrace: [
+                               _start,
+                               _start!,
+                               _handle,
+                               ^{:test, handle_stacktrace_entry}
+                             ]
     end
 
     test "when receiving unexpected data" do
@@ -899,24 +1248,41 @@ defmodule TestServer.TCPTest do
 
         test "fails" do
           TestServer.TCP.start!(log: false)
-          TestServer.TCP.connection()
+
+          {_connection, connection_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.connection()
+            end
+
+          # Other connection's handlers should not show up in the error
+          :ok = TestServer.TCP.handle(TestServer.TCP.connection())
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TCPClient.send(socket, "ping") == :ok
           assert {:ok, data} = TCPClient.receive_data(socket)
 
+          send(__MODULE__, {:connection, connection_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleUnexpectedDataTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "received unexpected TCP data"
-      assert io =~ "No active handlers."
-      refute io =~ "The following handlers have been processed:"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:connection, connection_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected a handler to match data "ping"
+
+        There are no active handlers.
+        """
+
+      assert_test_failure_io io, expected_message,
+        stacktrace: [^{:test, connection_stacktrace_entry}]
+
+      assert data == expected_message
     end
 
     test "when receiving unexpected data before all handlers are processed" do
@@ -925,27 +1291,40 @@ defmodule TestServer.TCPTest do
 
         test "fails" do
           TestServer.TCP.start!(log: false)
-          TestServer.TCP.handle(match: fn _data, _state -> false end)
+
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.handle(match: fn _data, _state -> false end)
+            end
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TCPClient.send(socket, "ping") == :ok
           assert {:ok, data} = TCPClient.receive_data(socket)
 
-          send(__MODULE__, {:data, data})
           :ok = TestServer.TCP.stop()
+
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
+          send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleUnexpectedDataBeforeProcessedTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "received unexpected TCP data"
-      assert io =~ "Active handlers:"
-      refute io =~ "The following handlers have been processed:"
-      assert io =~ ~r/test\/test_server\/tcp_test\.exs:\d+/
-      assert io =~ "HandleUnexpectedDataBeforeProcessedTest.\"test fails\"/1"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected a handler to match data "ping"
+
+        The following handlers are active:
+
+          #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
+        """
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "when receiving unexpected data after all handlers are processed" do
@@ -954,7 +1333,11 @@ defmodule TestServer.TCPTest do
 
         test "fails" do
           TestServer.TCP.start!(log: false)
-          TestServer.TCP.handle()
+
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.handle()
+            end
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TCPClient.send(socket, "first") == :ok
@@ -962,17 +1345,28 @@ defmodule TestServer.TCPTest do
           assert TCPClient.send(socket, "second") == :ok
           assert {:ok, data} = TCPClient.receive_data(socket)
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleUnexpectedDataAfterProcessedTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "received unexpected TCP data"
-      assert io =~ "The following handlers have been processed:"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected a handler to match data "second"
+
+        The following handlers have been processed:
+
+          #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
+        """
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "with no existing connection" do
@@ -1000,7 +1394,11 @@ defmodule TestServer.TCPTest do
 
         test "fails" do
           instance = TestServer.TCP.start!(log: false)
-          connection = TestServer.TCP.connection()
+
+          {connection, connection_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.connection()
+            end
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TestServer.TCP.send(connection) == :ok
@@ -1009,19 +1407,27 @@ defmodule TestServer.TCPTest do
           assert [%{owner: owner_pid, socket: {:tcp, raw_socket}}] =
                    TestServer.TCP.Instance.connections(instance)
 
-          send(owner_pid, {:tcp_error, raw_socket, :test})
+          send(owner_pid, {:tcp_error, raw_socket, :error})
+
           assert {:ok, data} = TCPClient.receive_data(socket)
 
+          send(__MODULE__, {:connection, connection_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleTCPErrorTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "could not receive TCP data: :test"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:connection, connection_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message = "** (RuntimeError) expected TCP data, got TCP error: :error"
+
+      assert_test_failure_io io, expected_message,
+        stacktrace: [^{:test, connection_stacktrace_entry}]
+
+      assert data == expected_message
     end
 
     # It's not possible to test actual SSL errors in a controlled manner so we
@@ -1032,7 +1438,11 @@ defmodule TestServer.TCPTest do
 
         test "fails" do
           instance = TestServer.TCP.start!(transport: :tls, log: false)
-          connection = TestServer.TCP.connection()
+
+          {connection, connection_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.connection()
+            end
 
           assert {:ok, socket} =
                    TLSClient.connect(TestServer.TCP.address(), unquote(__MODULE__).tls_options())
@@ -1044,18 +1454,79 @@ defmodule TestServer.TCPTest do
                    TestServer.TCP.Instance.connections(instance)
 
           send(owner_pid, {:ssl_error, raw_socket, :test})
+
           assert {:ok, data} = TLSClient.receive_data(socket)
 
+          send(__MODULE__, {:connection, connection_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleSSLErrorTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "could not receive TCP data: :test"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:connection, connection_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message = "** (RuntimeError) expected TCP data, got SSL error: :test"
+
+      assert_test_failure_io io, expected_message,
+        stacktrace: [^{:test, connection_stacktrace_entry}]
+
+      assert data == expected_message
+    end
+
+    test "when `:match` function raises exception" do
+      defmodule HandleMatchFunctionRaiseTest do
+        use ExUnit.Case
+
+        test "fails" do
+          TestServer.TCP.start!(log: false)
+
+          {match, match_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              fn _data, _state -> raise "boom" end
+            end
+
+          TestServer.TCP.handle(match: match)
+
+          assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
+          assert TCPClient.send(socket, "ping") == :ok
+          assert {:ok, data} = TCPClient.receive_data(socket)
+          assert TCPClient.receive_data(socket) == {:error, :closed}
+
+          send(__MODULE__, {:match, match_stacktrace_entry})
+          send(__MODULE__, {:data, data})
+        end
+      end
+
+      Process.register(self(), HandleMatchFunctionRaiseTest)
+
+      assert io = assert_test_run_failure()
+      assert_received {:match, match_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message = "** (RuntimeError) boom"
+
+      assert_test_failure_io io, expected_message,
+        stacktrace: [^match_stacktrace_entry | _full_stacktrace]
+
+      assert data == expected_message
+    end
+
+    test "with `:match` function" do
+      TestServer.TCP.handle(
+        match: fn data, _state -> data == "first" end,
+        to: fn _data, state -> {:reply, "pong", state} end
+      )
+
+      TestServer.TCP.handle(to: fn _data, state -> {:reply, "second", state} end)
+
+      assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
+      assert TCPClient.send(socket, "second") == :ok
+      assert TCPClient.receive_data(socket) == {:ok, "second"}
+      assert TCPClient.send(socket, "first") == :ok
+      assert TCPClient.receive_data(socket) == {:ok, "pong"}
     end
 
     test "when `:to` function raises exception" do
@@ -1064,24 +1535,42 @@ defmodule TestServer.TCPTest do
 
         test "fails" do
           TestServer.TCP.start!(log: false)
-          TestServer.TCP.handle(to: fn _data, _state -> raise "boom" end)
+
+          {to, to_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              fn _data, _state -> raise "boom" end
+            end
+
+          TestServer.TCP.handle(to: to)
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TCPClient.send(socket, "ping") == :ok
           assert {:ok, data} = TCPClient.receive_data(socket)
           assert TCPClient.receive_data(socket) == {:error, :closed}
 
+          send(__MODULE__, {:to, to_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleToFunctionRaiseTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "(RuntimeError) boom"
-      assert io =~ "anonymous fn/2 in TestServer.TCPTest.HandleToFunctionRaiseTest"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:to, to_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message = "** (RuntimeError) boom"
+
+      {_io, stacktrace} =
+        assert_test_failure_io io, expected_message,
+          stacktrace: [^to_stacktrace_entry | _full_stacktrace]
+
+      assert Enum.any?(
+               stacktrace,
+               &String.ends_with?(&1, " TestServer.TCP.Instance.try_run_handler/4")
+             )
+
+      assert data == expected_message
     end
 
     test "when `:to` function returns an invalid response" do
@@ -1090,23 +1579,40 @@ defmodule TestServer.TCPTest do
 
         test "fails" do
           TestServer.TCP.start!(log: false)
-          TestServer.TCP.handle(to: fn _data, _state -> :invalid end)
+
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.handle(to: fn _data, _state -> :invalid end)
+            end
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TCPClient.send(socket, "ping") == :ok
           assert {:ok, data} = TCPClient.receive_data(socket)
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleToInvalidResponseTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "(RuntimeError) expected callback response to be one of:"
-      assert io =~ "Got: :invalid"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected valid callback response, got: :invalid
+
+        Expected one of:
+
+          - {:reply, data :: iodata, state}
+          - {:reply, {data :: iodata, options}, state}
+          - {:ok, state}
+        """
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "with `:to` function returning `{:reply, data, state}` with invalid data" do
@@ -1114,9 +1620,13 @@ defmodule TestServer.TCPTest do
         use ExUnit.Case
 
         test "fails" do
-          LogHandler.setup()
-          TestServer.TCP.start!(log: false)
-          TestServer.TCP.handle(to: fn _data, state -> {:reply, :not_iodata, state} end)
+          :ok = LogHandler.setup()
+          _instance = TestServer.TCP.start!(log: false)
+
+          {:ok, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.handle(to: fn _data, state -> {:reply, :not_iodata, state} end)
+            end
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TCPClient.send(socket, "ping") == :ok
@@ -1125,24 +1635,23 @@ defmodule TestServer.TCPTest do
           # Wait for log to print
           assert_receive {:log, _msg}
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleToReplyResponseInvalidDataTest)
 
-      assert io =
-               capture_io(fn ->
-                 log = capture_log(fn -> assert %{failures: 1} = ExUnit.run() end)
+      {io, log} = with_log(fn -> assert_test_run_failure() end)
 
-                 send(self(), {:log, log})
-               end)
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
 
-      assert io =~ "could not send TCP reply: :einval"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
-      assert_received {:log, log}
+      expected_message = "** (RuntimeError) expected to send TCP reply, got an error: :einval"
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
       assert log =~ "Bad value on output port 'tcp_inet'"
+      assert data == expected_message
     end
 
     test "with `:to` function returning `{:reply, data, state}`" do
@@ -1161,25 +1670,79 @@ defmodule TestServer.TCPTest do
         test "fails" do
           TestServer.TCP.start!(log: false)
 
-          TestServer.TCP.handle(
-            to: fn _data, state -> {:reply, {"pong", invalid: true}, state} end
-          )
+          {_, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.handle(
+                to: fn _data, state -> {:reply, {"pong", :invalid}, state} end
+              )
+            end
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TCPClient.send(socket, "ping") == :ok
           assert {:ok, data} = TCPClient.receive_data(socket)
           assert TCPClient.receive_data(socket) == {:error, :closed}
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleToReplyResponseInvalidReplyOptionsTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "expected valid options in callback response, got: [invalid: true]"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected valid options in callback response, got: :invalid
+
+        Valid options: [:upgrade]
+        """
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
+    end
+
+    test "when `:to` function returns `{:reply, {data, options}, state}` with invalid reply option keys" do
+      defmodule HandleToReplyResponseInvalidReplyOptionKeysTest do
+        use ExUnit.Case
+
+        test "fails" do
+          TestServer.TCP.start!(log: false)
+
+          {_, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.handle(
+                to: fn _data, state -> {:reply, {"pong", invalid: true}, state} end
+              )
+            end
+
+          assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
+          assert TCPClient.send(socket, "ping") == :ok
+          assert {:ok, data} = TCPClient.receive_data(socket)
+          assert TCPClient.receive_data(socket) == {:error, :closed}
+
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
+          send(__MODULE__, {:data, data})
+        end
+      end
+
+      Process.register(self(), HandleToReplyResponseInvalidReplyOptionKeysTest)
+
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected valid options in callback response, got: [invalid: true]
+
+        Valid options: [:upgrade]
+        """
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "when `:to` function returns `{:reply, {data, options}, state}` with invalid upgrade options" do
@@ -1189,25 +1752,34 @@ defmodule TestServer.TCPTest do
         test "fails" do
           TestServer.TCP.start!(log: false)
 
-          TestServer.TCP.handle(
-            to: fn _data, state -> {:reply, {"pong", upgrade: :udp}, state} end
-          )
+          {_, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.handle(
+                to: fn _data, state -> {:reply, {"pong", upgrade: :udp}, state} end
+              )
+            end
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TCPClient.send(socket, "ping") == :ok
           assert {:ok, data} = TCPClient.receive_data(socket)
           assert TCPClient.receive_data(socket) == {:error, :closed}
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleToReplyResponseInvalidUpgradeOptionsTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "can only upgrade TCP transport from TCP to TLS, got: :tcp to :udp"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        "** (RuntimeError) expected TCP to TLS transport upgrade, got: TCP to UDP"
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "when `:to` function returns `{:reply, {data, options}, state}` with reply option `upgrade: :tls` when no TLS transport" do
@@ -1217,28 +1789,34 @@ defmodule TestServer.TCPTest do
         test "fails" do
           TestServer.TCP.start!(log: false, transport: :tcp)
 
-          TestServer.TCP.handle(
-            to: fn _data, state -> {:reply, {"upgrade", upgrade: :tls}, state} end
-          )
+          {_, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.handle(
+                to: fn _data, state -> {:reply, {"upgrade", upgrade: :tls}, state} end
+              )
+            end
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TCPClient.send(socket, "upgrade") == :ok
           assert {:ok, data} = TCPClient.receive_data(socket)
           assert TCPClient.receive_data(socket) == {:error, :closed}
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleToReplyResponseNoTLSTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
 
-      assert io =~
-               "cannot upgrade TCP transport to TLS without the [transport: [:tcp, :tls]] option"
+      expected_message =
+        "** (RuntimeError) expected [transport: [:tcp, :tls]] in options to allow for TLS upgrade, got: [transport: [:tcp]]"
 
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "when `:to` function returns `{:reply, {data, options}, state}` with reply option `upgrade: :tls` when invalid transport switch" do
@@ -1248,9 +1826,12 @@ defmodule TestServer.TCPTest do
         test "fails" do
           TestServer.TCP.start!(transport: :tls, log: false)
 
-          TestServer.TCP.handle(
-            to: fn _data, state -> {:reply, {"upgrade", upgrade: :tls}, state} end
-          )
+          {_, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.handle(
+                to: fn _data, state -> {:reply, {"upgrade", upgrade: :tls}, state} end
+              )
+            end
 
           assert {:ok, socket} =
                    TLSClient.connect(TestServer.TCP.address(), unquote(__MODULE__).tls_options())
@@ -1259,16 +1840,22 @@ defmodule TestServer.TCPTest do
           assert {:ok, data} = TLSClient.receive_data(socket)
           assert {:error, :closed} = TLSClient.receive_data(socket)
 
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), HandleToReplyResponseInvalidTransportSwitchTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "can only upgrade TCP transport from TCP to TLS, got: :tls to :tls"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        "** (RuntimeError) expected TCP to TLS transport upgrade, got: TLS to TLS"
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "when `:to` function returns `{:reply, {data, options}, state}` with reply option `upgrade: :tls` when client disconnects during handshake" do
@@ -1278,9 +1865,12 @@ defmodule TestServer.TCPTest do
         test "fails" do
           instance = TestServer.TCP.start!(transport: [:tcp, :tls], log: false)
 
-          TestServer.TCP.handle(
-            to: fn _data, state -> {:reply, {"upgrade", upgrade: :tls}, state} end
-          )
+          {_, handle_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.handle(
+                to: fn _data, state -> {:reply, {"upgrade", upgrade: :tls}, state} end
+              )
+            end
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TCPClient.send(socket, "upgrade") == :ok
@@ -1289,11 +1879,19 @@ defmodule TestServer.TCPTest do
           assert monitor = Process.monitor(owner_pid)
           assert TCPClient.close(socket) == :ok
           assert_receive {:DOWN, ^monitor, :process, ^owner_pid, _reason}
+
+          send(__MODULE__, {:handle, handle_stacktrace_entry})
         end
       end
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "could not upgrade TCP transport: :closed"
+      Process.register(self(), HandleToReplyResponseHandshakeFailsTest)
+
+      assert io = assert_test_run_failure()
+      assert_received {:handle, handle_stacktrace_entry}
+
+      assert_test_failure_io io,
+                             "** (RuntimeError) expected to upgrade TCP transport, got an error: :closed",
+                             stacktrace: [^{:test, handle_stacktrace_entry}]
     end
 
     test "when `:to` function returns `{:reply, {data, options}, state}` with reply option `upgrade: :tls`" do
@@ -1341,85 +1939,58 @@ defmodule TestServer.TCPTest do
       assert TCPClient.send(socket, "ping\r\n") == :ok
       assert TCPClient.receive_data(socket) == {:ok, inspect(%{a: 1})}
     end
-
-    test "when `:match` function raises exception" do
-      defmodule HandleMatchFunctionRaiseTest do
-        use ExUnit.Case
-
-        test "fails" do
-          TestServer.TCP.start!(log: false)
-          TestServer.TCP.handle(match: fn _data, _state -> raise "boom" end)
-
-          assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
-          assert TCPClient.send(socket, "ping") == :ok
-          assert {:ok, data} = TCPClient.receive_data(socket)
-          assert TCPClient.receive_data(socket) == {:error, :closed}
-
-          send(__MODULE__, {:data, data})
-        end
-      end
-
-      Process.register(self(), HandleMatchFunctionRaiseTest)
-
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "(RuntimeError) boom"
-      assert io =~ "anonymous fn/2 in TestServer.TCPTest.HandleMatchFunctionRaiseTest"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
-    end
-
-    test "with `:match` function" do
-      TestServer.TCP.handle(
-        match: fn data, _state -> data == "pong" end,
-        to: fn _data, state -> {:reply, "1", state} end
-      )
-
-      TestServer.TCP.handle(to: fn _data, state -> {:reply, "2", state} end)
-
-      assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
-      assert TCPClient.send(socket, "ping") == :ok
-      assert TCPClient.receive_data(socket) == {:ok, "2"}
-      assert TCPClient.send(socket, "pong") == :ok
-      assert TCPClient.receive_data(socket) == {:ok, "1"}
-    end
   end
 
   describe "send/2" do
-    test "when connection instance not running" do
+    test "with stopped instance" do
       connection = TestServer.TCP.connection()
-      :ok = TestServer.TCP.stop()
+      {instance, _connection_ref} = connection
 
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to be running, but it was stopped at:/,
-                   fn -> TestServer.TCP.send(connection) end
+      {:ok, stop_stacktrace_entry} =
+        with_call_stacktrace_entry do
+          TestServer.TCP.stop()
+        end
+
+      assert_raise_at_call RuntimeError,
+                           """
+                           expected #{TestServer.format_instance(instance)} to be running, but it was stopped
+
+                           Stopped at #{format_stacktrace_entry(stop_stacktrace_entry)}
+                           """ do
+        TestServer.TCP.send(connection)
+      end
     end
 
     test "with invalid options" do
       connection = TestServer.TCP.connection()
 
-      assert_raise ArgumentError, ~r/unknown keys/, fn ->
+      assert_raise_at_call ArgumentError,
+                           ~r/unknown keys \[:invalid\] in \[invalid: :option\]/ do
         TestServer.TCP.send(connection, invalid: :option)
       end
 
-      assert_raise ArgumentError, ~r/expected :to to be a 1-arity function, got: :invalid/, fn ->
+      assert_raise_at_call ArgumentError,
+                           "expected :to to be a 1-arity function, got: :invalid" do
         TestServer.TCP.send(connection, to: :invalid)
       end
 
-      assert_raise ArgumentError, ~r/expected :to to be a 1-arity function, got: #Function/, fn ->
+      assert_raise_at_call ArgumentError,
+                           ~r/expected :to to be a 1-arity function, got: #Function/ do
         TestServer.TCP.send(connection, to: fn _options, state -> {:ok, state} end)
       end
 
-      assert_raise ArgumentError,
-                   ~r/expected :timeout to be a positive integer, got: :invalid/,
-                   fn ->
-                     TestServer.TCP.send(connection, timeout: :invalid)
-                   end
+      assert_raise_at_call ArgumentError,
+                           "expected :timeout to be a positive integer, got: :invalid" do
+        TestServer.TCP.send(connection, timeout: :invalid)
+      end
 
-      assert_raise ArgumentError, ~r/expected :timeout to be a positive integer, got: 0/, fn ->
+      assert_raise_at_call ArgumentError,
+                           "expected :timeout to be a positive integer, got: 0" do
         TestServer.TCP.send(connection, timeout: 0)
       end
 
-      assert_raise ArgumentError, ~r/expected :timeout to be a positive integer, got: -1/, fn ->
+      assert_raise_at_call ArgumentError,
+                           "expected :timeout to be a positive integer, got: -1" do
         TestServer.TCP.send(connection, timeout: -1)
       end
 
@@ -1428,19 +1999,23 @@ defmodule TestServer.TCPTest do
 
     test "when connection doesn't exist" do
       instance = TestServer.TCP.start!()
-      connection = {instance, make_ref()}
+      connection_ref = make_ref()
+      connection = {instance, connection_ref}
 
-      assert_raise RuntimeError,
-                   ~r/expected TestServer\.TCP\.Instance \#PID\<[0-9.]+\> to have a connection registered under \#Reference\<[0-9.]+\>/,
-                   fn -> TestServer.TCP.send(connection) end
+      assert_raise_at_call RuntimeError,
+                           "expected #{TestServer.format_instance(instance)} to have a connection registered under #{inspect(connection_ref)}" do
+        TestServer.TCP.send(connection)
+      end
     end
 
     test "when client has not connected" do
       connection = TestServer.TCP.connection()
+      {instance, _connection_ref} = connection
 
-      assert_raise RuntimeError,
-                   ~r/cannot send to connection on TestServer\.TCP\.Instance \#PID\<[0-9.]+\> because no client has connected to it/,
-                   fn -> TestServer.TCP.send(connection, timeout: 1) end
+      assert_raise_at_call RuntimeError,
+                           "cannot send to connection on #{TestServer.format_instance(instance)} because no client has connected to it" do
+        TestServer.TCP.send(connection, timeout: 1)
+      end
 
       TestServer.TCP.stop()
     end
@@ -1458,9 +2033,10 @@ defmodule TestServer.TCPTest do
       assert TCPClient.close(socket) == :ok
       assert_receive {:DOWN, ^monitor, :process, ^owner_pid, _reason}
 
-      assert_raise RuntimeError,
-                   ~r/cannot send to connection on TestServer\.TCP\.Instance \#PID\<[0-9.]+\> because the client has disconnected/,
-                   fn -> TestServer.TCP.send(connection) end
+      assert_raise_at_call RuntimeError,
+                           "cannot send to connection on #{TestServer.format_instance(instance)} because the client has disconnected" do
+        TestServer.TCP.send(connection)
+      end
     end
 
     test "when started with `transport: :tls` when client has disconnected" do
@@ -1476,9 +2052,10 @@ defmodule TestServer.TCPTest do
       assert TLSClient.close(socket) == :ok
       assert_receive {:DOWN, ^monitor, :process, ^owner_pid, _reason}
 
-      assert_raise RuntimeError,
-                   ~r/cannot send to connection on TestServer\.TCP\.Instance \#PID\<[0-9.]+\> because the client has disconnected/,
-                   fn -> TestServer.TCP.send(connection) end
+      assert_raise_at_call RuntimeError,
+                           "cannot send to connection on #{TestServer.format_instance(instance)} because the client has disconnected" do
+        TestServer.TCP.send(connection)
+      end
     end
 
     test "when connection is not yet accepted" do
@@ -1502,20 +2079,19 @@ defmodule TestServer.TCPTest do
       assert TCPClient.receive_data(socket, 0) == {:ok, "pong"}
     end
 
-    test "when timeout received after connection is accepted" do
-      {TestServer.TCP, instance_pid} = instance = TestServer.TCP.start!()
+    test "when a send timeout has no pending caller" do
+      instance = TestServer.TCP.start!()
+      {TestServer.TCP, instance_pid} = instance
       connection = TestServer.TCP.connection(instance)
       {:ok, _socket} = TCPClient.connect(TestServer.TCP.address(instance))
-
       assert TestServer.TCP.send(connection, to: fn state -> {:ok, state} end) == :ok
 
-      tag = make_ref()
-      from = {self(), tag}
-
+      reply_tag = make_ref()
+      from = {self(), reply_tag}
       send(instance_pid, {:timeout, from, {:send, 0}})
 
-      assert [_connection] = TestServer.TCP.Instance.connections(instance)
-      refute_receive {^tag, {:error, :enotconn}}
+      assert [%{subscribers: []}] = TestServer.TCP.Instance.connections(instance)
+      refute_received {^reply_tag, {:error, :enotconn}}
     end
 
     test "sends" do
@@ -1536,22 +2112,33 @@ defmodule TestServer.TCPTest do
           connection = TestServer.TCP.connection()
           {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
 
-          TestServer.TCP.send(connection, to: fn _state -> raise "boom" end)
+          {to, to_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              fn _state -> raise "boom" end
+            end
+
+          TestServer.TCP.send(connection, to: to)
 
           assert {:ok, data} = TCPClient.receive_data(socket)
           assert TCPClient.receive_data(socket) == {:error, :closed}
 
+          send(__MODULE__, {:to, to_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), SendToFunctionRaiseTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "(RuntimeError) boom"
-      assert io =~ "anonymous fn/1 in TestServer.TCPTest.SendToFunctionRaiseTest"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:data, data}
+      assert_received {:to, to_stacktrace_entry}
+
+      expected_message = "** (RuntimeError) boom"
+
+      assert_test_failure_io io, expected_message,
+        stacktrace: [^to_stacktrace_entry | _full_stacktrace]
+
+      assert data == expected_message
     end
 
     test "when `:to` function returns an invalid response" do
@@ -1564,21 +2151,36 @@ defmodule TestServer.TCPTest do
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
 
-          TestServer.TCP.send(connection, to: fn _state -> :invalid end)
+          {:ok, send_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.send(connection, to: fn _state -> :invalid end)
+            end
 
           assert {:ok, data} = TCPClient.receive_data(socket)
 
+          send(__MODULE__, {:send, send_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), SendToInvalidResponseTest)
 
-      assert io = capture_io(fn -> assert %{failures: 1} = ExUnit.run() end)
-      assert io =~ "(RuntimeError) expected callback response to be one of:"
-      assert io =~ "Got: :invalid"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
+      assert io = assert_test_run_failure()
+      assert_received {:send, send_stacktrace_entry}
+      assert_received {:data, data}
+
+      expected_message =
+        """
+        ** (RuntimeError) expected valid callback response, got: :invalid
+
+        Expected one of:
+
+          - {:reply, data :: iodata, state}
+          - {:ok, state}
+        """
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, send_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "when `:to` function returns `{:reply, data, state}` with invalid data" do
@@ -1592,30 +2194,33 @@ defmodule TestServer.TCPTest do
 
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
 
-          TestServer.TCP.send(connection, to: fn state -> {:reply, :not_iodata, state} end)
+          {:ok, send_stacktrace_entry} =
+            with_call_stacktrace_entry do
+              TestServer.TCP.send(connection, to: fn state -> {:reply, :not_iodata, state} end)
+            end
 
           assert {:ok, data} = TCPClient.receive_data(socket)
 
+          # Wait for log to print
           assert_receive {:log, _msg}
 
+          send(__MODULE__, {:send, send_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
       end
 
       Process.register(self(), SendToReplyResponseInvalidDataTest)
 
-      assert io =
-               capture_io(fn ->
-                 log = capture_log(fn -> assert %{failures: 1} = ExUnit.run() end)
+      {io, log} = with_log(fn -> assert_test_run_failure() end)
 
-                 send(self(), {:log, log})
-               end)
+      assert_received {:send, send_stacktrace_entry}
+      assert_received {:data, data}
 
-      assert io =~ "could not send TCP reply: :einval"
-      assert_receive {:data, data}
-      assert_io_tcp_data(io, data)
-      assert_received {:log, log}
+      expected_message = "** (RuntimeError) expected to send TCP reply, got an error: :einval"
+
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, send_stacktrace_entry}]
       assert log =~ "Bad value on output port 'tcp_inet'"
+      assert data == expected_message
     end
 
     test "when `:to` function returns `{:reply, data, state}`" do
@@ -1779,17 +2384,5 @@ defmodule TestServer.TCPTest do
 
       :ok
     end
-  end
-
-  defp assert_io_tcp_data(io, message) do
-    assert normalize_exception_message(io) =~ normalize_exception_message(message)
-  end
-
-  defp normalize_exception_message(message) do
-    message
-    |> String.replace(~r/\e\[[0-9;]*[mK]/, "")
-    |> String.replace(~r/\n\s*stacktrace:\s*\n/, "\n")
-    |> String.replace(~r/\s+/, " ")
-    |> String.trim()
   end
 end

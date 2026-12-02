@@ -16,7 +16,7 @@ defmodule TestServer.SSH.Instance do
   @spec register(TestServer.instance(), {:channel, keyword(), TestServer.stacktrace()}) ::
           {:ok, %{ref: TestServer.SSH.channel_ref()}}
   def register({TestServer.SSH, instance_pid}, {:channel, options, stacktrace}) do
-    Keyword.has_key?(options, :messages) && validate_messages!(options[:messages])
+    Keyword.has_key?(options, :messages) && validate_messages!(options[:messages], stacktrace)
 
     GenServer.call(instance_pid, {:register, {:channel, options, stacktrace}})
   end
@@ -27,32 +27,39 @@ defmodule TestServer.SSH.Instance do
         ) ::
           {:ok, map()} | {:error, :not_found}
   def register({TestServer.SSH, instance_pid}, {:handle, channel_ref, options, stacktrace}) do
-    Keyword.has_key?(options, :match) && TestServer.validate_function_option!(options, :match, 2)
-    Keyword.has_key?(options, :to) && TestServer.validate_function_option!(options, :to, [2, 3])
+    Keyword.has_key?(options, :match) &&
+      TestServer.validate_function_option!(options, :match, 2, stacktrace)
+
+    Keyword.has_key?(options, :to) &&
+      TestServer.validate_function_option!(options, :to, [2, 3], stacktrace)
 
     GenServer.call(instance_pid, {:register, {:handle, channel_ref, options, stacktrace}})
   end
 
   @message_events ~w(exec data env pty shell eof)a
 
-  defp validate_messages!(messages) when is_list(messages) do
+  defp validate_messages!(messages, stacktrace) when is_list(messages) do
     case Enum.all?(messages, &(&1 in @message_events)) do
       true ->
         :ok
 
       false ->
-        raise ArgumentError,
-              "expected :messages to contain only #{inspect(@message_events)}, got: #{inspect(messages)}"
+        message =
+          "expected :messages to contain only #{inspect(@message_events)}, got: #{inspect(messages)}"
+
+        reraise ArgumentError.exception(message), stacktrace
     end
   end
 
-  defp validate_messages!(messages) do
+  defp validate_messages!(messages, stacktrace) do
     case messages do
       :all ->
         :ok
 
       _ ->
-        raise ArgumentError, "expected :messages to be :all or a list, got: #{inspect(messages)}"
+        message = "expected :messages to be :all or a list, got: #{inspect(messages)}"
+
+        reraise ArgumentError.exception(message), stacktrace
     end
   end
 
@@ -60,7 +67,12 @@ defmodule TestServer.SSH.Instance do
           TestServer.instance(),
           {:channel_up, :ssh.channel_id(), :ssh.connection_ref()}
         ) ::
-          {:ok, {TestServer.SSH.channel_ref(), keyword()}}
+          {:ok,
+           %{
+             ref: TestServer.SSH.channel_ref(),
+             options: keyword(),
+             stacktrace: TestServer.stacktrace()
+           }}
           | {:error, :not_found}
   def dispatch({TestServer.SSH, instance_pid}, {:channel_up, channel_id, connection}) do
     GenServer.call(instance_pid, {:dispatch, {:channel_up, channel_id, connection}})
@@ -104,33 +116,24 @@ defmodule TestServer.SSH.Instance do
 
   @spec format_handlers([map()]) :: binary()
   def format_handlers(handlers) do
-    handlers
-    |> Enum.with_index()
-    |> Enum.map_join("\n\n", fn {handler, index} ->
-      """
-      ##{index + 1}: #{inspect(handler.to)}
-          #{Enum.map_join(handler.stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-      """
+    TestServer.format_entries_list(handlers, fn handler ->
+      Enum.map(handler.stacktrace, &Exception.format_stacktrace_entry/1)
     end)
   end
 
   @spec format_channels([map()]) :: binary()
   def format_channels(channels) do
-    channels
-    |> Enum.with_index()
-    |> Enum.map_join("\n\n", fn {channel, index} ->
-      """
-      ##{index + 1}: #{inspect(channel.ref)}
-          #{Enum.map_join(channel.stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-      """
+    TestServer.format_entries_list(channels, fn channel ->
+      Enum.map(channel.stacktrace, &Exception.format_stacktrace_entry/1)
     end)
   end
 
   @impl true
   def init(options) do
     {protocol_module, options} = Keyword.pop!(options, :protocol_module)
+    {caller_stacktrace, options} = Keyword.pop!(options, :caller_stacktrace)
 
-    case Server.start({protocol_module, self()}, options) do
+    case Server.start({protocol_module, self()}, options, caller_stacktrace) do
       {:ok, options} ->
         {:ok,
          %{
@@ -171,7 +174,8 @@ defmodule TestServer.SSH.Instance do
 
         channels = List.replace_at(state.channels, index, channel)
 
-        {:reply, {:ok, {channel.ref, channel.options}}, %{state | channels: channels}}
+        {:reply, {:ok, Map.take(channel, [:ref, :options, :stacktrace])},
+         %{state | channels: channels}}
     end
   end
 
@@ -218,8 +222,8 @@ defmodule TestServer.SSH.Instance do
       {:error, :not_found} ->
         {{:error, :not_found}, state}
 
-      {:error, {error, stacktrace}} ->
-        {{:error, {error, stacktrace}}, state}
+      {:error, {exception, stacktrace}} ->
+        {{:error, {exception, stacktrace}}, state}
 
       {:ok, index} ->
         %{to: handler, stacktrace: stacktrace} = Enum.at(state.handlers, index)
@@ -245,7 +249,7 @@ defmodule TestServer.SSH.Instance do
       index -> {:ok, index}
     end
   rescue
-    error -> {:error, {error, __STACKTRACE__}}
+    exception -> {:error, {exception, __STACKTRACE__}}
   end
 
   defp try_run_handler(handler, message, connection, channel_state, stacktrace) do
@@ -253,7 +257,7 @@ defmodule TestServer.SSH.Instance do
     |> run_handler(handler, connection, channel_state)
     |> validate_handler_response!(handler, stacktrace)
   rescue
-    error -> {:error, {error, __STACKTRACE__}}
+    exception -> {:error, {exception, __STACKTRACE__}}
   end
 
   defp run_handler(message, handler, connection, channel_state) when is_function(handler, 3) do
@@ -273,16 +277,15 @@ defmodule TestServer.SSH.Instance do
         {:raw, {:stop, channel_id, state}}
 
       _other ->
-        raise """
-        expected callback response to be one of:
+        reraise RuntimeError.exception("""
+                expected valid callback response, got: #{inspect(response)}
 
-          - {:ok, state}
-          - {:stop, channel_id, state}
+                Expected one of:
 
-        Got: #{inspect(response)}
-
-          #{Enum.map_join(stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-        """
+                  - {:ok, state}
+                  - {:stop, channel_id, state}
+                """),
+                stacktrace
     end
   end
 
@@ -309,36 +312,35 @@ defmodule TestServer.SSH.Instance do
         {:ok, options, state}
 
       _other ->
-        raise """
-        expected callback response to be one of:
+        reraise RuntimeError.exception("""
+                expected valid callback response, got: #{inspect(response)}
 
-          - {:reply, data, state}
-          - {:reply, {data, options}, state}
-          - {:ok, state}
-          - {:ok, options, state}
+                Expected one of:
 
-        Got: #{inspect(response)}
-
-        #{Enum.map_join(stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-        """
+                  - {:reply, data, state}
+                  - {:reply, {data, options}, state}
+                  - {:ok, state}
+                  - {:ok, options, state}
+                """),
+                stacktrace
     end
   end
 
   defp validate_handler_response_options!(options, valid_options, stacktrace) do
-    with true <- validate_handler_response_options(options, valid_options),
+    with true <- Keyword.keyword?(options),
+         true <- validate_handler_response_options(options, valid_options),
          true <- validate_close_option(options),
          true <- validate_exit_status_option(options),
          true <- validate_data_type_code_option(options) do
       :ok
     else
       false ->
-        raise """
-        expected valid options in callback response, got: #{inspect(options)}
+        reraise RuntimeError.exception("""
+                expected valid options in callback response, got: #{inspect(options)}
 
-        Valid options are: #{inspect(valid_options)}
-
-        #{Enum.map_join(stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-        """
+                Valid options: #{inspect(valid_options)}
+                """),
+                stacktrace
     end
   end
 

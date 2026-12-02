@@ -8,6 +8,7 @@ defmodule TestServer.InstanceManager do
   @type instance_entry :: %{
           caller: pid(),
           instance: {module(), pid()},
+          stacktrace: TestServer.stacktrace(),
           ref: reference(),
           status: :running | {:stopped, TestServer.stacktrace()} | {:exited, term()},
           errors: [{Exception.t(), TestServer.stacktrace()}]
@@ -17,10 +18,9 @@ defmodule TestServer.InstanceManager do
     GenServer.start_link(__MODULE__, options, name: __MODULE__)
   end
 
-  @spec start_instance(pid(), module(), keyword()) ::
-          {:ok, TestServer.instance()} | {:error, term()}
-  def start_instance(caller, protocol_module, options) do
-    [_first | stacktrace] = TestServer.pruned_stacktrace(protocol_module)
+  @spec start_instance(pid(), TestServer.stacktrace(), module(), keyword()) ::
+          {:ok, instance_entry()} | {:error, term()}
+  def start_instance(caller, stacktrace, protocol_module, options) do
     instance_module = Module.concat(protocol_module, Instance)
 
     options =
@@ -35,62 +35,36 @@ defmodule TestServer.InstanceManager do
       {:ok, instance_pid} ->
         instance = {protocol_module, instance_pid}
 
-        GenServer.call(__MODULE__, {:register, {caller, instance}})
+        GenServer.call(__MODULE__, {:register, {caller, instance, stacktrace}})
 
-      {:error, error} ->
-        {:error, error}
+      {:error, reason} ->
+        {:error, prune_stacktrace(reason)}
     end
   end
 
-  @spec stop_instance(TestServer.instance()) ::
-          {:ok, {:stopped, TestServer.stacktrace()}}
-          | {:error, :not_found}
-          | {:error, {:stopped, TestServer.stacktrace()}}
-          | {:error, {:exited, term()}}
-  def stop_instance(instance) do
-    {protocol_module, _instance_pid} = instance
-    [_first | stacktrace] = TestServer.pruned_stacktrace(protocol_module)
+  defp prune_stacktrace({exception, [_, _ | _] = stacktrace})
+       when is_exception(exception) and is_list(stacktrace) do
+    stacktrace =
+      Enum.reject(stacktrace, fn
+        {:proc_lib, :init_p_do_apply, _, _} -> true
+        {:gen_server, :init_it, _, _} -> true
+        {_, _, _, _} -> false
+      end)
 
+    {exception, stacktrace}
+  end
+
+  defp prune_stacktrace(error), do: error
+
+  @spec stop_instance(TestServer.instance(), TestServer.stacktrace()) ::
+          {:ok, instance_entry()} | {:error, :not_found} | {:error, instance_entry()}
+  def stop_instance(instance, stacktrace) do
     GenServer.call(__MODULE__, {:stop_instance, instance, stacktrace})
   end
 
-  @spec fetch_instance_by_caller_protocol(pid(), module()) ::
-          {:ok, TestServer.instance()} | :error
-  def fetch_instance_by_caller_protocol(caller, protocol_module) do
-    case GenServer.call(__MODULE__, {:list_instances_by_caller, caller, protocol_module}) do
-      [] ->
-        :error
-
-      [instance] ->
-        {:ok, instance}
-
-      instances ->
-        [{m, f, a, _} | _] = TestServer.pruned_stacktrace(protocol_module)
-
-        raise_multiple_instances_error(protocol_module, instances, {m, f, a})
-    end
-  end
-
-  defp raise_multiple_instances_error(protocol_module, instances, {m, f, a}) do
-    formatted_instances =
-      instances
-      |> Enum.with_index()
-      |> Enum.map_join("\n\n", fn {instance, index} ->
-        instance_module = Module.concat(protocol_module, Instance)
-        options = instance_module.options(instance)
-        stacktrace = Keyword.fetch!(options, :stacktrace)
-
-        """
-        ##{index + 1}: #{TestServer.format_instance(instance)}
-            #{Enum.map_join(stacktrace, "\n    ", &Exception.format_stacktrace_entry/1)}
-        """
-      end)
-
-    raise """
-    expected exactly one instance to be running, but got multiple instances; pass the instance to #{inspect(m)}.#{f}/#{a + 1}
-
-    #{formatted_instances}
-    """
+  @spec instances_by_caller_protocol(pid(), module()) :: [TestServer.instance()]
+  def instances_by_caller_protocol(caller, protocol_module) do
+    GenServer.call(__MODULE__, {:instances_by_caller_protocol, caller, protocol_module})
   end
 
   @spec fetch_instance_entry(TestServer.instance()) ::
@@ -99,7 +73,8 @@ defmodule TestServer.InstanceManager do
     GenServer.call(__MODULE__, {:fetch_entry, instance})
   end
 
-  @spec delete_instance_entry(TestServer.instance()) :: :ok
+  @spec delete_instance_entry(TestServer.instance()) ::
+          {:ok, instance_entry()} | {:error, :not_found}
   def delete_instance_entry(instance) do
     GenServer.call(__MODULE__, {:delete_entry, instance})
   end
@@ -116,13 +91,14 @@ defmodule TestServer.InstanceManager do
   end
 
   @impl true
-  def handle_call({:register, {caller, instance}}, _from, state) do
+  def handle_call({:register, {caller, instance, stacktrace}}, _from, state) do
     {_protocol_module, instance_pid} = instance
     monitor = Process.monitor(instance_pid)
 
     entry = %{
       caller: caller,
       instance: instance,
+      stacktrace: stacktrace,
       ref: monitor,
       status: :running,
       errors: []
@@ -130,10 +106,10 @@ defmodule TestServer.InstanceManager do
 
     state = %{state | entries: state.entries ++ [entry]}
 
-    {:reply, {:ok, instance}, state}
+    {:reply, {:ok, entry}, state}
   end
 
-  def handle_call({:list_instances_by_caller, caller, protocol_module}, _from, state) do
+  def handle_call({:instances_by_caller_protocol, caller, protocol_module}, _from, state) do
     instances =
       state.entries
       |> Enum.filter(fn
@@ -152,12 +128,6 @@ defmodule TestServer.InstanceManager do
       [] ->
         {:reply, {:error, :not_found}, state}
 
-      [%{status: {:stopped, stacktrace}}] ->
-        {:reply, {:error, {:stopped, stacktrace}}, state}
-
-      [%{status: {:exited, reason}}] ->
-        {:reply, {:error, {:exited, reason}}, state}
-
       [%{status: :running} = entry] ->
         {_protocol_module, instance_pid} = entry.instance
         alive? = Process.alive?(instance_pid)
@@ -175,14 +145,17 @@ defmodule TestServer.InstanceManager do
             updated_entry = %{entry | status: {:stopped, stacktrace}}
             state = %{state | entries: entries ++ [updated_entry]}
 
-            {:reply, {:ok, updated_entry.status}, state}
+            {:reply, {:ok, updated_entry}, state}
 
           {_, _} ->
             updated_entry = %{entry | status: {:exited, reason}}
             state = %{state | entries: entries ++ [updated_entry]}
 
-            {:reply, {:error, updated_entry.status}, state}
+            {:reply, {:error, updated_entry}, state}
         end
+
+      [%{status: _status} = entry] ->
+        {:reply, {:error, entry}, state}
     end
   end
 
@@ -202,9 +175,13 @@ defmodule TestServer.InstanceManager do
   end
 
   def handle_call({:delete_entry, instance}, _from, state) do
-    entries = Enum.reject(state.entries, &(&1.instance == instance))
+    case Enum.split_with(state.entries, &(&1.instance == instance)) do
+      {[], _entries} ->
+        {:reply, {:error, :not_found}, state}
 
-    {:reply, :ok, %{state | entries: entries}}
+      {[entry], entries} ->
+        {:reply, {:ok, entry}, %{state | entries: entries}}
+    end
   end
 
   def handle_call({:add_error, instance, error}, _from, state) do

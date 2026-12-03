@@ -95,6 +95,10 @@ defmodule TestServer.InstanceManager do
     {_protocol_module, instance_pid} = instance
     monitor = Process.monitor(instance_pid)
 
+    # This ensures monitor is in place before registration returns to caller
+    # https://www.erlang.org/doc/apps/erts/erlang.html#is_process_alive/1
+    Process.alive?(instance_pid)
+
     entry = %{
       caller: caller,
       instance: instance,

@@ -209,6 +209,10 @@ defmodule TestServer do
         false = Process.flag(:trap_exit, true)
         monitor = Process.monitor(server_pid)
 
+        # This ensures monitor is in place before caller can continue
+        # https://www.erlang.org/doc/apps/erts/erlang.html#is_process_alive/1
+        Process.alive?(server_pid)
+
         send(parent, {self(), :done})
 
         receive do

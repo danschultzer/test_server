@@ -9,7 +9,6 @@ defmodule TestServer.HTTP do
   alias Plug.Conn
   alias TestServer.HTTP.Instance
 
-  @type handler_ref :: reference()
   @type plug :: plug_module() | plug_fun()
   @type plug_module :: module() | {module(), Plug.opts()}
   @type plug_fun :: (conn :: Plug.Conn.t() -> Plug.Conn.t())
@@ -20,8 +19,7 @@ defmodule TestServer.HTTP do
   @typedoc "An anonymous function that processes a request."
   @type handler_fun :: (conn :: Plug.Conn.t() -> Plug.Conn.t())
 
-  @type websocket :: {TestServer.instance(), websocket_ref()}
-  @type websocket_ref :: reference()
+  @opaque websocket :: {TestServer.instance(), reference()}
   @type websocket_frame :: {:text | :binary, iodata()}
   @type websocket_state :: term()
 
@@ -78,9 +76,9 @@ defmodule TestServer.HTTP do
 
     * `:tls`         - options for TLS configuration passed directly to the
       webserver. When `scheme: :https` defaults to
-      `[key: key, cert: cert, cacerts: cacerts]` when neither `:key` nor
-      `:keyfile` is set in `:tls`. The generated CA certificates can be fetched
-      from `cacerts/0`;
+      `[key: key, cert: cert, cacerts: cacerts]` with generated certificates
+      when neither `:key` nor `:keyfile` is set in `:tls`. The generated CA
+      certificates can be fetched from `cacerts/0`;
 
     * `:http_server` - HTTP server configuration. Defaults to
       `{TestServer.HTTP.Server.Bandit, []}`,
@@ -344,7 +342,7 @@ defmodule TestServer.HTTP do
     options = Instance.options(instance)
 
     cond do
-      options[:scheme] != :https ->
+      Keyword.fetch!(options, :scheme) != :https ->
         message =
           "expected #{TestServer.format_instance(instance)} to be running with [scheme: :https] option"
 
@@ -399,6 +397,7 @@ defmodule TestServer.HTTP do
   end
 
   @doc "Equivalent to `handle/1` with empty options."
+  @spec handle() :: :ok
   def handle, do: handle([])
 
   @doc """
@@ -498,6 +497,7 @@ defmodule TestServer.HTTP do
   end
 
   @doc "Equivalent to `websocket/1` with empty options."
+  @spec websocket() :: websocket()
   def websocket, do: websocket([])
 
   @doc """
@@ -659,7 +659,12 @@ defmodule TestServer.HTTP do
   end
 
   @doc """
-  Sends a message to a websocket endpoint.
+  Sends a frame to a websocket endpoint.
+
+  The `:to` callback receives the websocket state and returns
+  `{:reply, frame, state}` or `{:ok, state}`.
+
+  ## Options
 
     * `:to` - a `t:websocket_send_fun/0` that will run on the server.
       Defaults to sending the text message `"ping"`.

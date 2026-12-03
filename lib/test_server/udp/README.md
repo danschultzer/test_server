@@ -10,8 +10,8 @@ Add data expectations with `TestServer.UDP.handle/1`:
 
 ```elixir
 test "send/2" do
-  # The test server will autostart the current test server, if not already
-  # running, and a peer expectation will be set up if not already set.
+  # A test server starts automatically if none is running and/or a peer
+  # registers if one is not registered
   TestServer.UDP.handle()
 
   assert {:ok, socket} = UDPClient.open()
@@ -60,7 +60,7 @@ TestServer.UDP.send(peer, to: fn state -> {:reply, "ping", state} end)
 assert UDPClient.receive_data(socket) == {:ok, "ping"}
 ```
 
-Use `TestServer.UDP.peer/0` to expect multiple clients or use with `TestServer.UDP.send/2`.  They are assigned after the first time a peer is seen or when DTLS transport handshake succeeds in the order they were added:
+Use `TestServer.UDP.peer/0` to expect multiple clients or use with `TestServer.UDP.send/2`.  They are assigned in the order they were added after the first time a peer is seen or when DTLS transport handshake succeeds:
 
 ```elixir
 peer_1 = TestServer.UDP.peer()

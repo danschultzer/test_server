@@ -10,8 +10,7 @@ defmodule TestServer.UDP do
 
   alias TestServer.UDP.Instance
 
-  @type peer :: {TestServer.instance(), peer_ref()}
-  @type peer_ref :: reference()
+  @opaque peer :: {TestServer.instance(), reference()}
   @type data :: iodata()
   @type state :: term()
 
@@ -63,11 +62,9 @@ defmodule TestServer.UDP do
 
     * `:tls`       - options for DTLS configuration passed directly to
       `:ssl.listen/2`. When `transport: :dtls` defaults to
-      `[key: key, cert: cert, cacerts: cacerts]` when neither `:key` nor
-      `:keyfile` is set in `:tls`. The generated CA certificates can be fetched
-      from `cacerts/0`; options for TLS configuration passed directly to
-      `:ssl.listen/2`. Defaults to `[key: key, cert: cert, cacerts: cacerts]`
-      with generated certificates when `transport: :dtls`;
+      `[key: key, cert: cert, cacerts: cacerts]` with generated certificates
+      when neither `:key` nor `:keyfile` is set in `:tls`. The generated CA
+      certificates can be fetched from `cacerts/0`;
 
     * `:listen`    - options passed to the transport listener. Defaults to
       `[mode: :binary]`, `:active` can't be set;
@@ -122,7 +119,7 @@ defmodule TestServer.UDP do
 
       active_handlers ->
         reraise RuntimeError.exception("""
-                expected to receive data before the test ended
+                expected to receive a datagram before the test ended
 
                 The following handlers are active:
 
@@ -282,7 +279,7 @@ defmodule TestServer.UDP do
     options = Instance.options(instance)
 
     cond do
-      options[:transport] != :dtls ->
+      Keyword.fetch!(options, :transport) != :dtls ->
         message =
           "expected #{TestServer.format_instance(instance)} to be running with [transport: :dtls] option"
 
@@ -290,7 +287,7 @@ defmodule TestServer.UDP do
 
       not Keyword.has_key?(options, :cacerts) ->
         message =
-          "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with custom TLS key in `:tls` option"
+          "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with custom DTLS key in `:tls` option"
 
         reraise RuntimeError.exception(message), stacktrace
 
@@ -343,6 +340,7 @@ defmodule TestServer.UDP do
   end
 
   @doc "Equivalent to `handle/1` with empty options."
+  @spec handle() :: :ok
   def handle, do: handle([])
 
   @doc """
@@ -380,30 +378,7 @@ defmodule TestServer.UDP do
   @spec handle(keyword()) :: :ok
   def handle(options) when is_list(options) do
     stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
-    instance = TestServer.get_or_start_current_instance(__MODULE__, {:handle, 2}, stacktrace)
-
-    peer =
-      case Instance.peers(instance) do
-        [%{ref: peer_ref}] ->
-          {instance, peer_ref}
-
-        [] ->
-          peer(instance)
-
-        peers ->
-          message =
-            """
-            expected exactly one peer to be registered, got #{length(peers)}
-
-            Pass the peer to TestServer.UDP.handle/2 when registering multiple peers.
-
-            The following peers are registered:
-
-            #{Instance.format_peers(peers)}
-            """
-
-          reraise RuntimeError.exception(message), stacktrace
-      end
+    peer = get_or_register_peer({:handle, 2}, stacktrace)
 
     handle(peer, options)
   end
@@ -430,6 +405,36 @@ defmodule TestServer.UDP do
     end
   end
 
+  defp get_or_register_peer({f, a}, stacktrace) do
+    case TestServer.get_current_instance(__MODULE__, {f, a}, stacktrace) do
+      nil ->
+        peer()
+
+      instance ->
+        case Instance.peers(instance) do
+          [peer] ->
+            {instance, peer.ref}
+
+          [] ->
+            peer(instance)
+
+          peers ->
+            message =
+              """
+              expected exactly one peer to be registered, got #{length(peers)}
+
+              Pass the peer to #{Exception.format_mfa(__MODULE__, f, a)} when registering multiple peers.
+
+              The following peers are registered:
+
+              #{Instance.format_peers(peers)}
+              """
+
+            reraise RuntimeError.exception(message), stacktrace
+        end
+    end
+  end
+
   defp default_handler(data, state), do: {:reply, data, state}
 
   defp raise_peer_not_found!(instance, peer_ref, stacktrace) do
@@ -444,7 +449,7 @@ defmodule TestServer.UDP do
   def send(peer), do: send(peer, [])
 
   @doc """
-  Sends data to a test server UDP peer.
+  Sends a datagram to a test server UDP peer.
 
   The `:to` callback receives the peer state and returns `{:reply, data,
   state}` or `{:ok, state}`.

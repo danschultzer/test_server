@@ -16,11 +16,13 @@ No fuzz ExUnit test server to mock third party services.
 
 TLS and DTLS are supported with automatically generated certificates.
 
-## Request assertions
+## Test servers
 
-Test servers are scoped to the current ExUnit test and stop automatically when the test finishes.
+Use test servers to mock external services without needing to stub network calls or connect to an external network. They are scoped to the current ExUnit test and stop automatically when the test finishes.
 
-Request handlers are processed FIFO and consumed after a single match. Any unexpected request or unconsumed handler causes the test to fail.
+## Handlers
+
+Request handlers are matched in the order they were added and consumed after a single match. Any unexpected request or unconsumed handler causes the test to fail.
 
 TestServer intentionally does not provide open-ended expectations because they can hide retries, duplicate requests, and race conditions. When exact network requests are not relevant, consider stubbing the response at the client boundary.
 

@@ -12,14 +12,14 @@ defmodule TestServer.UDP.Instance do
   end
 
   @spec register(TestServer.instance(), {:peer, TestServer.stacktrace()}) ::
-          {:ok, %{ref: TestServer.UDP.peer_ref()}}
+          {:ok, %{ref: reference()}}
   def register({TestServer.UDP, instance_pid}, {:peer, stacktrace}) do
     GenServer.call(instance_pid, {:register, {:peer, stacktrace}})
   end
 
   @spec register(
           TestServer.instance(),
-          {:handle, TestServer.UDP.peer_ref(), keyword(), TestServer.stacktrace()}
+          {:handle, reference(), keyword(), TestServer.stacktrace()}
         ) :: {:ok, map()} | {:error, :not_found}
   def register({TestServer.UDP, instance_pid}, {:handle, peer_ref, options, stacktrace}) do
     Keyword.has_key?(options, :match) &&
@@ -31,14 +31,8 @@ defmodule TestServer.UDP.Instance do
     GenServer.call(instance_pid, {:register, {:handle, peer_ref, options, stacktrace}})
   end
 
-  @spec register(
-          TestServer.instance(),
-          {:send, TestServer.UDP.peer_ref(), keyword(), TestServer.stacktrace()}
-        ) ::
-          {:ok, pid()}
-          | {:error, :not_found}
-          | {:error, :enotconn}
-          | {:error, :closed}
+  @spec register(TestServer.instance(), {:send, reference(), keyword(), TestServer.stacktrace()}) ::
+          {:ok, pid()} | {:error, :not_found} | {:error, :enotconn} | {:error, :closed}
   def register({TestServer.UDP, instance_pid}, {:send, peer_ref, options, stacktrace}) do
     timeout = TestServer.validate_timeout!(options, @send_timeout, stacktrace)
 

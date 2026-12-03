@@ -14,7 +14,7 @@ defmodule TestServer.SSH.Instance do
   end
 
   @spec register(TestServer.instance(), {:channel, keyword(), TestServer.stacktrace()}) ::
-          {:ok, %{ref: TestServer.SSH.channel_ref()}}
+          {:ok, %{ref: reference()}}
   def register({TestServer.SSH, instance_pid}, {:channel, options, stacktrace}) do
     Keyword.has_key?(options, :messages) && validate_messages!(options[:messages], stacktrace)
 
@@ -23,9 +23,8 @@ defmodule TestServer.SSH.Instance do
 
   @spec register(
           TestServer.instance(),
-          {:handle, TestServer.SSH.channel_ref(), keyword(), TestServer.stacktrace()}
-        ) ::
-          {:ok, map()} | {:error, :not_found}
+          {:handle, reference(), keyword(), TestServer.stacktrace()}
+        ) :: {:ok, map()} | {:error, :not_found}
   def register({TestServer.SSH, instance_pid}, {:handle, channel_ref, options, stacktrace}) do
     Keyword.has_key?(options, :match) &&
       TestServer.validate_function_option!(options, :match, 2, stacktrace)
@@ -63,16 +62,8 @@ defmodule TestServer.SSH.Instance do
     end
   end
 
-  @spec dispatch(
-          TestServer.instance(),
-          {:channel_up, :ssh.channel_id(), :ssh.connection_ref()}
-        ) ::
-          {:ok,
-           %{
-             ref: TestServer.SSH.channel_ref(),
-             options: keyword(),
-             stacktrace: TestServer.stacktrace()
-           }}
+  @spec dispatch(TestServer.instance(), {:channel_up, :ssh.channel_id(), :ssh.connection_ref()}) ::
+          {:ok, %{ref: reference(), options: keyword(), stacktrace: TestServer.stacktrace()}}
           | {:error, :not_found}
   def dispatch({TestServer.SSH, instance_pid}, {:channel_up, channel_id, connection}) do
     GenServer.call(instance_pid, {:dispatch, {:channel_up, channel_id, connection}})
@@ -80,8 +71,8 @@ defmodule TestServer.SSH.Instance do
 
   @spec dispatch(
           TestServer.instance(),
-          {:handle, TestServer.SSH.channel_ref(), :ssh.connection_ref(),
-           :ssh_connection.channel_msg(), TestServer.SSH.state()}
+          {:handle, reference(), :ssh.connection_ref(), :ssh_connection.channel_msg(),
+           TestServer.SSH.state()}
         ) ::
           {:raw, {:ok, TestServer.SSH.state()}}
           | {:raw, {:stop, :ssh.channel_id(), TestServer.SSH.state()}}

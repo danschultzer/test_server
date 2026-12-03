@@ -10,8 +10,8 @@ Add message expectations with `TestServer.SSH.handle/1`:
 
 ```elixir
 test "send/3" do
-  # The test server will autostart the current test server, if not already
-  # running, and a channel expectation will be set up if not already set.
+  # A test server starts automatically if none is running and/or a channel
+  # registers if one is not registered
   TestServer.SSH.handle()
 
   assert {:ok, conn} = SSHClient.connect(TestServer.SSH.address())
@@ -21,7 +21,7 @@ test "send/3" do
 end
 ```
 
-`TestServer.SSH.handle/1` can route a message to an anonymous function with `:to` option.
+`TestServer.SSH.handle/1` can route a message to an anonymous function with the `:to` option.
 
 ```elixir
 TestServer.SSH.handle(
@@ -42,7 +42,7 @@ TestServer.SSH.handle(
 )
 ```
 
-When a message is matched the handle will be removed from active list. The handler will be triggered in the order they were added:
+When a message is matched the handler will be removed from the active list. Handlers will be triggered in the order they were added:
 
 ```elixir
 TestServer.SSH.handle(to: fn _, state -> {:reply, "first", state} end)
@@ -56,7 +56,7 @@ assert SSHClient.send(conn, channel_id, "hello") == :ok
 assert SSHClient.receive_data(conn, channel_id) == {:ok, "second"}
 ```
 
-Use `TestServer.SSH.channel/1` to expect multiple session channels:
+Use `TestServer.SSH.channel/1` to expect multiple session channels. They are assigned in the order they were added when the server-side channel process starts:
 
 ```elixir
 channel_1 = TestServer.SSH.channel()
@@ -75,7 +75,7 @@ assert SSHClient.receive_data(conn, channel_id_2) == {:ok, "channel 1"}
 assert SSHClient.close(conn) == :ok
 ```
 
-By default channel expectations sets up the channel to only dispatch `:exec` and `:data` message types. `:messages` can be set to control the message types:
+By default channel expectations set up the channel to only dispatch `:exec` and `:data` message types. `:messages` can be set to control the message types:
 
 ```elixir
 channel_1 = TestServer.SSH.channel(messages: :all)

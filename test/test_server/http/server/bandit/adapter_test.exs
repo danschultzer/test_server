@@ -84,7 +84,7 @@ defmodule TestServer.HTTP.Server.Bandit.AdapterTest do
     assert http2_request(TestServer.HTTP.url()) == {:ok, "test"}
   end
 
-  test "Plug.Conn.send_file/1" do
+  test "Plug.Conn.send_file/3" do
     TestServer.HTTP.handle(
       to: fn conn ->
         Plug.Conn.send_file(conn, 200, __ENV__.file)

@@ -137,7 +137,7 @@ defmodule TestServer.SSH.Server do
   defp validate_user_passwords!(options, stacktrace) do
     case Keyword.fetch(options, :user_passwords) do
       {:ok, user_passwords} when is_list(user_passwords) ->
-        Enum.map(options[:user_passwords], fn {user, pass} ->
+        Enum.map(user_passwords, fn {user, pass} ->
           {to_charlist(user), to_charlist(pass)}
         end)
 

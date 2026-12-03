@@ -8,8 +8,7 @@ defmodule TestServer.SSH do
 
   alias TestServer.SSH.Instance
 
-  @type channel :: {TestServer.instance(), channel_ref()}
-  @type channel_ref :: reference()
+  @opaque channel :: {TestServer.instance(), reference()}
   @type state :: term()
 
   @typedoc "An anonymous function that matches a channel message."
@@ -446,6 +445,7 @@ defmodule TestServer.SSH do
   end
 
   @doc "Equivalent to `handle/1` with empty options."
+  @spec handle() :: :ok
   def handle, do: handle([])
 
   @doc """
@@ -510,30 +510,7 @@ defmodule TestServer.SSH do
   @spec handle(keyword()) :: :ok
   def handle(options) when is_list(options) do
     stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
-    instance = TestServer.get_or_start_current_instance(__MODULE__, {:handle, 2}, stacktrace)
-
-    channel =
-      case Instance.channels(instance) do
-        [channel] ->
-          {instance, channel.ref}
-
-        [] ->
-          channel(instance, [])
-
-        channels ->
-          message =
-            """
-            expected exactly one channel to be registered, got #{length(channels)}
-
-            Pass the channel to TestServer.SSH.handle/2 when registering multiple channels.
-
-            The following channels are registered:
-
-            #{Instance.format_channels(channels)}
-            """
-
-          reraise RuntimeError.exception(message), stacktrace
-      end
+    channel = get_or_register_channel({:handle, 2}, stacktrace)
 
     handle(channel, options)
   end
@@ -557,6 +534,36 @@ defmodule TestServer.SSH do
     case Instance.register(instance, {:handle, channel_ref, options, stacktrace}) do
       {:ok, _handler} -> :ok
       {:error, :not_found} -> raise_channel_not_found!(instance, channel_ref, stacktrace)
+    end
+  end
+
+  defp get_or_register_channel({f, a}, stacktrace) do
+    case TestServer.get_current_instance(__MODULE__, {f, a}, stacktrace) do
+      nil ->
+        channel()
+
+      instance ->
+        case Instance.channels(instance) do
+          [channel] ->
+            {instance, channel.ref}
+
+          [] ->
+            channel(instance, [])
+
+          channels ->
+            message =
+              """
+              expected exactly one channel to be registered, got #{length(channels)}
+
+              Pass the channel to #{Exception.format_mfa(__MODULE__, f, a)} when registering multiple channels.
+
+              The following channels are registered:
+
+              #{Instance.format_channels(channels)}
+              """
+
+            reraise RuntimeError.exception(message), stacktrace
+        end
     end
   end
 

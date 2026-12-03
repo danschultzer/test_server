@@ -46,7 +46,7 @@ defmodule TestServer.SSH.Channel do
           """
           expected an available channel
 
-          The channel up request is rejected because there are no available channels.#{formatted_channels}
+          The session channel was closed because there are no available channels.#{formatted_channels}
           """
 
         error = {RuntimeError.exception(message), start_stacktrace}

@@ -13,11 +13,8 @@ defmodule TestServer.HTTP.Instance do
     GenServer.stop(instance)
   end
 
-  @spec register(
-          TestServer.instance(),
-          {:handle, keyword(), TestServer.stacktrace()}
-        ) ::
-          {:ok, %{ref: TestServer.HTTP.handler_ref()}}
+  @spec register(TestServer.instance(), {:handle, keyword(), TestServer.stacktrace()}) ::
+          {:ok, %{ref: reference()}}
   def register({TestServer.HTTP, instance_pid}, {:handle, options, stacktrace}) do
     options = put_match_function(options, stacktrace)
 
@@ -36,10 +33,8 @@ defmodule TestServer.HTTP.Instance do
 
   @spec register(
           TestServer.instance(),
-          {:websocket,
-           {:handle, TestServer.HTTP.websocket_ref(), keyword(), TestServer.stacktrace()}}
-        ) ::
-          {:ok, map()} | {:error, :not_found}
+          {:websocket, {:handle, reference(), keyword(), TestServer.stacktrace()}}
+        ) :: {:ok, map()} | {:error, :not_found}
   def register(
         {TestServer.HTTP, instance_pid},
         {:websocket, {:handle, websocket_ref, options, stacktrace}}
@@ -57,8 +52,7 @@ defmodule TestServer.HTTP.Instance do
 
   @spec register(
           TestServer.instance(),
-          {:websocket,
-           {:send, TestServer.HTTP.websocket_ref(), keyword(), TestServer.stacktrace()}}
+          {:websocket, {:send, reference(), keyword(), TestServer.stacktrace()}}
         ) :: {:ok, pid()} | {:error, :not_found} | {:error, :enotconn} | {:error, :closed}
   def register(
         {TestServer.HTTP, instance_pid},
@@ -116,15 +110,9 @@ defmodule TestServer.HTTP.Instance do
     GenServer.call(instance_pid, {:dispatch, {:plug, conn}})
   end
 
-  @spec dispatch(
-          TestServer.instance(),
-          {:websocket, {:upgrade, TestServer.HTTP.handler_ref(), pid()}}
-        ) ::
-          {:ok,
-           %{
-             ref: TestServer.HTTP.websocket_ref(),
-             stacktrace: TestServer.stacktrace()
-           }, TestServer.HTTP.websocket_state()}
+  @spec dispatch(TestServer.instance(), {:websocket, {:upgrade, reference(), pid()}}) ::
+          {:ok, %{ref: reference(), stacktrace: TestServer.stacktrace()},
+           TestServer.HTTP.websocket_state()}
   def dispatch({TestServer.HTTP, instance_pid}, {:websocket, {:upgrade, handler_ref, socket_pid}}) do
     GenServer.call(instance_pid, {:dispatch, {:websocket, {:upgrade, handler_ref, socket_pid}}})
   end
@@ -132,7 +120,7 @@ defmodule TestServer.HTTP.Instance do
   @spec dispatch(
           TestServer.instance(),
           {:websocket,
-           {:handle, TestServer.HTTP.websocket_ref(), TestServer.HTTP.websocket_frame(),
+           {:handle, reference(), TestServer.HTTP.websocket_frame(),
             TestServer.HTTP.websocket_state()}}
         ) ::
           {:ok, TestServer.HTTP.websocket_reply()}
@@ -151,7 +139,7 @@ defmodule TestServer.HTTP.Instance do
   @spec dispatch(
           TestServer.instance(),
           {:websocket,
-           {:send, TestServer.HTTP.websocket_ref(), keyword(), TestServer.HTTP.websocket_state(),
+           {:send, reference(), keyword(), TestServer.HTTP.websocket_state(),
             TestServer.stacktrace()}}
         ) ::
           {:ok, TestServer.HTTP.websocket_reply()} | {:error, {term(), TestServer.stacktrace()}}
@@ -253,7 +241,7 @@ defmodule TestServer.HTTP.Instance do
     }
 
     state =
-      case options[:websocket] do
+      case Keyword.get(options, :websocket, false) do
         true ->
           websocket = %{
             ref: handler.ref,
@@ -264,7 +252,7 @@ defmodule TestServer.HTTP.Instance do
 
           %{state | websockets: state.websockets ++ [websocket]}
 
-        _false ->
+        false ->
           state
       end
 

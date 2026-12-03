@@ -237,7 +237,7 @@ defmodule TestServer.UDP.Server do
           """
           expected an available peer
 
-          The datagram is rejected because there are no available peers.#{formatted_peers}
+          The peer could not be assigned because there are no available peers.#{formatted_peers}
           """
 
         error = {RuntimeError.exception(message), start_stacktrace}
@@ -318,7 +318,7 @@ defmodule TestServer.UDP.Server do
 
         message =
           """
-          expected a handler to match data #{format_data(data)}
+          expected a handler to match datagram #{format_data(data)}
 
           #{format_handlers(handlers)}
           """

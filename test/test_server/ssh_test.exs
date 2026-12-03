@@ -879,8 +879,8 @@ defmodule TestServer.SSHTest do
       end
     end
 
-    test "when no channel up message is received" do
-      defmodule ChannelNoChannelUpMessageTest do
+    test "when no session channel received" do
+      defmodule ChannelNoSessionChannelReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -908,7 +908,7 @@ defmodule TestServer.SSHTest do
         end
       end
 
-      Process.register(self(), ChannelNoChannelUpMessageTest)
+      Process.register(self(), ChannelNoSessionChannelReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
@@ -925,8 +925,8 @@ defmodule TestServer.SSHTest do
                              stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
     end
 
-    test "when receiving an unexpected channel up message" do
-      defmodule ChannelTooManyChannelUpMessagesTest do
+    test "when receiving an unexpected session channel" do
+      defmodule ChannelUnexpectedSessionChannelReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -943,7 +943,7 @@ defmodule TestServer.SSHTest do
         end
       end
 
-      Process.register(self(), ChannelTooManyChannelUpMessagesTest)
+      Process.register(self(), ChannelUnexpectedSessionChannelReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
@@ -952,15 +952,15 @@ defmodule TestServer.SSHTest do
         """
         ** (RuntimeError) expected an available channel
 
-        The channel up request is rejected because there are no available channels.
+        The session channel was closed because there are no available channels.
         """
 
       assert_test_failure_io io, expected_message,
         stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
     end
 
-    test "when receiving an unexpected channel up message after all channels are used" do
-      defmodule ChannelTooManyChannelUpMessagesAfterUsedTest do
+    test "when receiving an unexpected session channel after all channels are used" do
+      defmodule ChannelUnexpectedSessionChannelReceivedAfterUsedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -989,7 +989,7 @@ defmodule TestServer.SSHTest do
         end
       end
 
-      Process.register(self(), ChannelTooManyChannelUpMessagesAfterUsedTest)
+      Process.register(self(), ChannelUnexpectedSessionChannelReceivedAfterUsedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
@@ -999,7 +999,7 @@ defmodule TestServer.SSHTest do
                              """
                              ** (RuntimeError) expected an available channel
 
-                             The channel up request is rejected because there are no available channels. The following channels were registered:
+                             The session channel was closed because there are no available channels. The following channels were registered:
 
                                #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
                              """,
@@ -1228,7 +1228,7 @@ defmodule TestServer.SSHTest do
     end
 
     test "when no message received" do
-      defmodule HandleNoMessageTest do
+      defmodule HandleNoMessageReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1250,13 +1250,13 @@ defmodule TestServer.SSHTest do
         end
       end
 
-      Process.register(self(), HandleNoMessageTest)
+      Process.register(self(), HandleNoMessageReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry_1}
       assert_received {:handle, handle_stacktrace_entry_2}
 
-      {_io, [start, start_bang, operation, _caller]} =
+      {_io, [start, start_bang, channel, operation, _caller]} =
         assert_test_failure_io io,
                                """
                                ** (RuntimeError) expected to receive a message before the test ended
@@ -1269,17 +1269,19 @@ defmodule TestServer.SSHTest do
                                stacktrace: [
                                  _start,
                                  _start!,
+                                 _channel,
                                  _handle,
                                  ^{:test, handle_stacktrace_entry_1}
                                ]
 
       assert String.ends_with?(start, " TestServer.SSH.start/1")
       assert String.ends_with?(start_bang, " TestServer.SSH.start!/1")
+      assert String.ends_with?(channel, " TestServer.SSH.channel/1")
       assert String.ends_with?(operation, " TestServer.SSH.handle/1")
     end
 
     test "when receiving unexpected message" do
-      defmodule HandleUnexpectedMessageTest do
+      defmodule HandleUnexpectedMessageReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1300,7 +1302,7 @@ defmodule TestServer.SSHTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedMessageTest)
+      Process.register(self(), HandleUnexpectedMessageReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:channel, channel_stacktrace_entry}
@@ -1320,7 +1322,7 @@ defmodule TestServer.SSHTest do
     end
 
     test "when receiving unexpected message before all handlers are processed" do
-      defmodule HandleUnexpectedMessageBeforeProcessedTest do
+      defmodule HandleUnexpectedMessageReceivedBeforeProcessedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1340,7 +1342,7 @@ defmodule TestServer.SSHTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedMessageBeforeProcessedTest)
+      Process.register(self(), HandleUnexpectedMessageReceivedBeforeProcessedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
@@ -1360,7 +1362,7 @@ defmodule TestServer.SSHTest do
     end
 
     test "when receiving unexpected message after all handlers are processed" do
-      defmodule HandleUnexpectedMessageAfterProcessedTest do
+      defmodule HandleUnexpectedMessageReceivedAfterProcessedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1384,7 +1386,7 @@ defmodule TestServer.SSHTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedMessageAfterProcessedTest)
+      Process.register(self(), HandleUnexpectedMessageReceivedAfterProcessedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}

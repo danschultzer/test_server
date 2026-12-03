@@ -12,13 +12,13 @@ defmodule TestServer.HTTP.Server do
 
         @impl TestServer.HTTP.Server
         def start(instance, port, scheme, options, server_options) do
-          {ipfamily, ip} = TestServer.validate_ip!(options)
-
           my_http_server_options =
-            server_options
+            options
+            |> Keyword.take([:ipfamily, :ip])
+            |> Keyword.merge(server_options)
             |> Keyword.put(:port, port)
-            |> Keyword.put(:ip, ip)
-            |> Keyword.put(:ipfamily, ipfamily)
+            |> Keyword.put(:scheme, scheme)
+            |> Keyword.put(:plug, {TestServer.HTTP.Plug, {__MODULE__, [], instance}})
 
           case MyHTTPServer.start(my_http_server_options) do
             {:ok, server_pid} ->

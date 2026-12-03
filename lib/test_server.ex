@@ -65,7 +65,7 @@ defmodule TestServer do
       :error ->
         message = "expected function to be called inside an ExUnit test process"
 
-        reraise ArgumentError.exception(message: message), options[:caller_stacktrace]
+        reraise ArgumentError.exception(message: message), caller_stacktrace
     end
   end
 
@@ -287,9 +287,17 @@ defmodule TestServer do
   end
 
   @doc false
-  def get_or_start_current_instance(protocol_module, {f, a}, stacktrace) do
+  def get_or_start_current_instance(protocol_module, function, stacktrace) do
+    case get_current_instance(protocol_module, function, stacktrace) do
+      nil -> protocol_module.start!()
+      instance -> instance
+    end
+  end
+
+  @doc false
+  def get_current_instance(protocol_module, {f, a}, stacktrace) do
     case InstanceManager.instances_by_caller_protocol(self(), protocol_module) do
-      [] -> protocol_module.start!()
+      [] -> nil
       [instance] -> instance
       instances -> raise_multiple_instances_error!(instances, protocol_module, {f, a}, stacktrace)
     end

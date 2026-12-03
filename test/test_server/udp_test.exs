@@ -89,7 +89,7 @@ defmodule TestServer.UDPTest do
       assert DTLSClient.receive_data(socket) == {:ok, "ping"}
     end
 
-    test "with `transport: :dtls` option with `:tls` option with custom TLS key" do
+    test "with `transport: :dtls` option with `:tls` option with custom DTLS key" do
       options = TestServer.put_tls_options([], key_type: {:ec, :secp256r1})
       tls = Keyword.fetch!(options, :tls)
       cacerts = Keyword.fetch!(options, :cacerts)
@@ -756,7 +756,7 @@ defmodule TestServer.UDPTest do
       instance = TestServer.UDP.start!(transport: :dtls, tls: tls_options)
 
       assert_raise_at_call RuntimeError,
-                           "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with custom TLS key in `:tls` option" do
+                           "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with custom DTLS key in `:tls` option" do
         TestServer.UDP.cacerts()
       end
     end
@@ -815,7 +815,7 @@ defmodule TestServer.UDPTest do
     end
 
     test "when no datagram is received" do
-      defmodule PeerNoDataReceivedTest do
+      defmodule PeerNoDatagramReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -834,7 +834,7 @@ defmodule TestServer.UDPTest do
         end
       end
 
-      Process.register(self(), PeerNoDataReceivedTest)
+      Process.register(self(), PeerNoDatagramReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:connection, connection_stacktrace_entry_1}
@@ -860,8 +860,8 @@ defmodule TestServer.UDPTest do
       assert String.ends_with?(operation, " TestServer.UDP.peer/0")
     end
 
-    test "when receiving an unexpected peer" do
-      defmodule PeerNoPeersTest do
+    test "when receiving an unexpected datagram" do
+      defmodule PeerUnexpectedDatagramReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -879,7 +879,7 @@ defmodule TestServer.UDPTest do
         end
       end
 
-      Process.register(self(), PeerNoPeersTest)
+      Process.register(self(), PeerUnexpectedDatagramReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
@@ -889,7 +889,7 @@ defmodule TestServer.UDPTest do
         """
         ** (RuntimeError) expected an available peer
 
-        The datagram is rejected because there are no available peers.
+        The peer could not be assigned because there are no available peers.
         """
 
       assert_test_failure_io io, expected_message,
@@ -899,7 +899,7 @@ defmodule TestServer.UDPTest do
     end
 
     test "when receiving an unexpected peer after all peers are used" do
-      defmodule PeersUnexpectedPeerAfterUsedTest do
+      defmodule PeerUnexpectedDatagramReceivedAfterUsedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -926,19 +926,18 @@ defmodule TestServer.UDPTest do
         end
       end
 
-      Process.register(self(), PeersUnexpectedPeerAfterUsedTest)
+      Process.register(self(), PeerUnexpectedDatagramReceivedAfterUsedTest)
 
       assert io = assert_test_run_failure()
+      assert_received {:start, start_stacktrace_entry}
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
-
-      assert_received {:start, start_stacktrace_entry}
 
       expected_message =
         """
         ** (RuntimeError) expected an available peer
 
-        The datagram is rejected because there are no available peers. The following peers were registered:
+        The peer could not be assigned because there are no available peers. The following peers were registered:
 
           #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
@@ -1138,7 +1137,7 @@ defmodule TestServer.UDPTest do
     end
 
     test "when no data received" do
-      defmodule HandleNoDataTest do
+      defmodule HandleNoDatagramReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1157,16 +1156,16 @@ defmodule TestServer.UDPTest do
         end
       end
 
-      Process.register(self(), HandleNoDataTest)
+      Process.register(self(), HandleNoDatagramReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry_1}
       assert_received {:handle, handle_stacktrace_entry_2}
 
-      {_io, [start, start_bang, operation, _caller]} =
+      {_io, [start, start_bang, peer, operation, _caller]} =
         assert_test_failure_io io,
                                """
-                               ** (RuntimeError) expected to receive data before the test ended
+                               ** (RuntimeError) expected to receive a datagram before the test ended
 
                                The following handlers are active:
 
@@ -1176,17 +1175,19 @@ defmodule TestServer.UDPTest do
                                stacktrace: [
                                  _start,
                                  _start!,
+                                 _peer,
                                  _handle,
                                  ^{:test, handle_stacktrace_entry_1}
                                ]
 
       assert String.ends_with?(start, " TestServer.UDP.start/1")
       assert String.ends_with?(start_bang, " TestServer.UDP.start!/1")
+      assert String.ends_with?(peer, " TestServer.UDP.peer/0")
       assert String.ends_with?(operation, " TestServer.UDP.handle/1")
     end
 
-    test "when receiving unexpected data and only another peer has a handler" do
-      defmodule HandleUnexpectedDataTest do
+    test "when receiving unexpected datagram" do
+      defmodule HandleUnexpectedDatagramReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1209,7 +1210,7 @@ defmodule TestServer.UDPTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedDataTest)
+      Process.register(self(), HandleUnexpectedDatagramReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:peer, peer_stacktrace_entry}
@@ -1217,7 +1218,7 @@ defmodule TestServer.UDPTest do
 
       expected_message =
         """
-        ** (RuntimeError) expected a handler to match data "ping"
+        ** (RuntimeError) expected a handler to match datagram "ping"
 
         There are no active handlers.
         """
@@ -1227,7 +1228,7 @@ defmodule TestServer.UDPTest do
     end
 
     test "when receiving unexpected data before all handlers are processed" do
-      defmodule HandleUnexpectedDataBeforeProcessedTest do
+      defmodule HandleUnexpectedDatagramReceivedBeforeProcessedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1249,7 +1250,7 @@ defmodule TestServer.UDPTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedDataBeforeProcessedTest)
+      Process.register(self(), HandleUnexpectedDatagramReceivedBeforeProcessedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
@@ -1257,7 +1258,7 @@ defmodule TestServer.UDPTest do
 
       expected_message =
         """
-        ** (RuntimeError) expected a handler to match data "ping"
+        ** (RuntimeError) expected a handler to match datagram "ping"
 
         The following handlers are active:
 
@@ -1269,7 +1270,7 @@ defmodule TestServer.UDPTest do
     end
 
     test "when receiving unexpected data after all handlers are processed" do
-      defmodule HandleUnexpectedDataAfterProcessedTest do
+      defmodule HandleUnexpectedDatagramReceivedAfterProcessedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1291,7 +1292,7 @@ defmodule TestServer.UDPTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedDataAfterProcessedTest)
+      Process.register(self(), HandleUnexpectedDatagramReceivedAfterProcessedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
@@ -1299,7 +1300,7 @@ defmodule TestServer.UDPTest do
 
       expected_message =
         """
-        ** (RuntimeError) expected a handler to match data "second"
+        ** (RuntimeError) expected a handler to match datagram "second"
 
         The following handlers have been processed:
 

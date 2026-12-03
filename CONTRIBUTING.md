@@ -4,7 +4,7 @@ Thanks for considering contributing to TestServer!
 
 ## Test suite
 
-TestServer supports several HTTP server adapter. The adapter is selected via the `HTTP_SERVER` environment variable:
+TestServer supports several HTTP server adapters. The adapter is selected via the `HTTP_SERVER` environment variable:
 
 ```bash
 HTTP_SERVER=Bandit mix test
@@ -29,7 +29,7 @@ mix dialyzer
 
 TestServer consists of different protocols with normally these functions:
 
-* `start(options)` - Starts the instance the server
+* `start(options)` - Starts the server instance
 * `stop(instance)` - Stops the server and the instance
 * `handle(instance, options)` - Adds an expectation handler. Takes `:to` and `:match` function option.
 

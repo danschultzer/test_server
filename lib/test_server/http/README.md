@@ -10,7 +10,7 @@ Add request expectations with `TestServer.HTTP.handle/1`:
 
 ```elixir
 test "fetch/1" do
-  # The test server will automatically start a test server if none is running
+  # A test server starts automatically if none is running
   TestServer.HTTP.handle("/path", method: :get)
 
   assert HTTPClient.fetch(TestServer.HTTP.url("/path")) == {:ok, "HTTP/1.1"}
@@ -87,6 +87,7 @@ TestServer.HTTP.handle()
 req_options = [
   connect_options: [
     transport_opts: [cacerts: TestServer.HTTP.cacerts()],
+    # Note: HTTP/2 is not supported by the Httpd adapter
     protocols: [:http2]
   ]
 ]

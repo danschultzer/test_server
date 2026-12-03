@@ -12,14 +12,14 @@ defmodule TestServer.TCP.Instance do
   end
 
   @spec register(TestServer.instance(), {:connection, TestServer.stacktrace()}) ::
-          {:ok, %{ref: TestServer.TCP.connection_ref()}}
+          {:ok, %{ref: reference()}}
   def register({TestServer.TCP, instance_pid}, {:connection, stacktrace}) do
     GenServer.call(instance_pid, {:register, {:connection, stacktrace}})
   end
 
   @spec register(
           TestServer.instance(),
-          {:handle, TestServer.TCP.connection_ref(), keyword(), TestServer.stacktrace()}
+          {:handle, reference(), keyword(), TestServer.stacktrace()}
         ) :: {:ok, map()} | {:error, :not_found}
   def register({TestServer.TCP, instance_pid}, {:handle, connection_ref, options, stacktrace}) do
     Keyword.has_key?(options, :match) &&
@@ -31,14 +31,8 @@ defmodule TestServer.TCP.Instance do
     GenServer.call(instance_pid, {:register, {:handle, connection_ref, options, stacktrace}})
   end
 
-  @spec register(
-          TestServer.instance(),
-          {:send, TestServer.TCP.connection_ref(), keyword(), TestServer.stacktrace()}
-        ) ::
-          {:ok, pid()}
-          | {:error, :not_found}
-          | {:error, :enotconn}
-          | {:error, :closed}
+  @spec register(TestServer.instance(), {:send, reference(), keyword(), TestServer.stacktrace()}) ::
+          {:ok, pid()} | {:error, :not_found} | {:error, :enotconn} | {:error, :closed}
   def register({TestServer.TCP, instance_pid}, {:send, connection_ref, options, stacktrace}) do
     timeout = TestServer.validate_timeout!(options, @send_timeout, stacktrace)
 

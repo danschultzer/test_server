@@ -10,8 +10,7 @@ defmodule TestServer.TCP do
 
   alias TestServer.TCP.Instance
 
-  @type connection :: {TestServer.instance(), connection_ref()}
-  @type connection_ref :: reference()
+  @opaque connection :: {TestServer.instance(), reference()}
   @type data :: iodata()
   @type state :: term()
 
@@ -69,11 +68,9 @@ defmodule TestServer.TCP do
 
     * `:tls`       - options for TLS configuration passed directly to
       `:ssl.listen/2`. When `transport: :tls` defaults to
-      `[key: key, cert: cert, cacerts: cacerts]` when neither `:key` nor
-      `:keyfile` is set in `:tls`. The generated CA certificates can be fetched
-      from `cacerts/0`; options for TLS configuration passed directly to
-      `:ssl.listen/2`. Defaults to `[key: key, cert: cert, cacerts: cacerts]`
-      with generated certificates when `transport: :tls`;
+      `[key: key, cert: cert, cacerts: cacerts]` with generated certificates
+      when neither `:key` nor `:keyfile` is set in `:tls`. The generated CA
+      certificates can be fetched from `cacerts/0`;
 
     * `:listen`    - options passed to the transport listener. Defaults to
       `[mode: :binary]`, `:active` can't be set;
@@ -290,7 +287,7 @@ defmodule TestServer.TCP do
     options = Instance.options(instance)
 
     cond do
-      :tls not in options[:transport] ->
+      :tls not in Keyword.fetch!(options, :transport) ->
         message =
           "expected #{TestServer.format_instance(instance)} to be running with [transport: :tls] or [transport: [:tcp, :tls]] option"
 
@@ -351,6 +348,7 @@ defmodule TestServer.TCP do
   end
 
   @doc "Equivalent to `handle/1` with empty options."
+  @spec handle() :: :ok
   def handle, do: handle([])
 
   @doc """
@@ -397,30 +395,7 @@ defmodule TestServer.TCP do
   @spec handle(keyword()) :: :ok
   def handle(options) when is_list(options) do
     stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
-    instance = TestServer.get_or_start_current_instance(__MODULE__, {:handle, 2}, stacktrace)
-
-    connection =
-      case Instance.connections(instance) do
-        [%{ref: connection_ref}] ->
-          {instance, connection_ref}
-
-        [] ->
-          connection(instance)
-
-        connections ->
-          message =
-            """
-            expected exactly one connection to be registered, got #{length(connections)}
-
-            Pass the connection to TestServer.TCP.handle/2 when registering multiple connections.
-
-            The following connections are registered:
-
-            #{Instance.format_connections(connections)}
-            """
-
-          reraise RuntimeError.exception(message), stacktrace
-      end
+    connection = get_or_register_connection({:handle, 2}, stacktrace)
 
     handle(connection, options)
   end
@@ -444,6 +419,36 @@ defmodule TestServer.TCP do
     case Instance.register(instance, {:handle, connection_ref, options, stacktrace}) do
       {:ok, _handler} -> :ok
       {:error, :not_found} -> raise_connection_not_found!(instance, connection_ref, stacktrace)
+    end
+  end
+
+  defp get_or_register_connection({f, a}, stacktrace) do
+    case TestServer.get_current_instance(__MODULE__, {f, a}, stacktrace) do
+      nil ->
+        connection()
+
+      instance ->
+        case Instance.connections(instance) do
+          [connection] ->
+            {instance, connection.ref}
+
+          [] ->
+            connection(instance)
+
+          connections ->
+            message =
+              """
+              expected exactly one connection to be registered, got #{length(connections)}
+
+              Pass the connection to #{Exception.format_mfa(__MODULE__, f, a)} when registering multiple connections.
+
+              The following connections are registered:
+
+              #{Instance.format_connections(connections)}
+              """
+
+            reraise RuntimeError.exception(message), stacktrace
+        end
     end
   end
 

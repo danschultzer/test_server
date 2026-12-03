@@ -10,8 +10,8 @@ Add data expectations with `TestServer.TCP.handle/1`:
 
 ```elixir
 test "send/2" do
-  # The test server will autostart the current test server, if not already
-  # running, and a connection expectation will be set up if not already set.
+  # A test server starts automatically if none is running and/or a connection
+  # registers if one is not registered
   TestServer.TCP.handle()
 
   assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
@@ -32,7 +32,7 @@ TestServer.TCP.start!(listen: [packet: :line])
 TestServer.TCP.handle(to: fn _data, state -> {:reply, "pong", state} end)
 ```
 
-A custom match function can be set with `:match` option:
+A custom match function can be set with the `:match` option:
 
 ```elixir
 TestServer.TCP.handle(match: fn data, _state -> data == "ping" end)
@@ -63,7 +63,7 @@ TestServer.TCP.send(connection, to: fn state -> {:reply, "ping", state} end)
 assert TCPClient.receive_data(socket) == {:ok, "ping"}
 ```
 
-Use `TestServer.TCP.connection/0` to expect multiple client connections or use with `TestServer.TCP.send/2`. They are assigned after connection or TLS transport handshake succeeds in the order they were added:
+Use `TestServer.TCP.connection/0` to expect multiple client connections or use with `TestServer.TCP.send/2`. They are assigned in the order they were added when connection or TLS transport handshake succeeds:
 
 ```elixir
 connection_1 = TestServer.TCP.connection()
@@ -141,7 +141,7 @@ assert {:ok, {{0, 0, 0, 0, 0, 0, 0, 1}, _port}} = :inet.peername(socket)
 
 ## Example: SMTP
 
-The TCP test server can be used to test a SMTP client such as `:gen_smtp`:
+The TCP test server can be used to test an SMTP client such as `:gen_smtp`:
 
 ```elixir
 test ":gen_smtp_client.send_blocking/2", %{test_pid: test_pid} do

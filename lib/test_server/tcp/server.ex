@@ -229,7 +229,7 @@ defmodule TestServer.TCP.Server do
           """
           expected an available connection
 
-          The connection request is rejected because there are no available connections.#{formatted_connections}
+          The socket was closed because there are no available connections.#{formatted_connections}
           """
 
         error = {RuntimeError.exception(message), start_stacktrace}

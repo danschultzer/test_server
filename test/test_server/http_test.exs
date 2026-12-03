@@ -971,8 +971,8 @@ defmodule TestServer.HTTPTest do
       end
     end
 
-    test "when receiving no requests" do
-      defmodule HandleNoRequestTest do
+    test "when no requests received" do
+      defmodule HandleNoRequestReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -991,7 +991,7 @@ defmodule TestServer.HTTPTest do
         end
       end
 
-      Process.register(self(), HandleNoRequestTest)
+      Process.register(self(), HandleNoRequestReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry_1}
@@ -1023,7 +1023,7 @@ defmodule TestServer.HTTPTest do
     end
 
     test "when receiving unexpected request" do
-      defmodule HandleUnexpectedRequestTest do
+      defmodule HandleUnexpectedRequestReceivedTest do
         use ExUnit.Case
 
         alias unquote(__MODULE__).HTTPClient
@@ -1049,7 +1049,7 @@ defmodule TestServer.HTTPTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedRequestTest)
+      Process.register(self(), HandleUnexpectedRequestReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
@@ -1072,7 +1072,7 @@ defmodule TestServer.HTTPTest do
     end
 
     test "when receiving unexpected request before all handlers are processed" do
-      defmodule HandleUnexpectedRequestBeforeProcessedTest do
+      defmodule HandleUnexpectedRequestReceivedBeforeProcessedTest do
         use ExUnit.Case
 
         alias unquote(__MODULE__).HTTPClient
@@ -1096,7 +1096,7 @@ defmodule TestServer.HTTPTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedRequestBeforeProcessedTest)
+      Process.register(self(), HandleUnexpectedRequestReceivedBeforeProcessedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
@@ -1120,7 +1120,7 @@ defmodule TestServer.HTTPTest do
     end
 
     test "when receiving unexpected request after all handlers are processed" do
-      defmodule HandleUnexpectedRequestAfterProcessedTest do
+      defmodule HandleUnexpectedRequestReceivedAfterProcessedTest do
         use ExUnit.Case
 
         alias unquote(__MODULE__).HTTPClient
@@ -1145,7 +1145,7 @@ defmodule TestServer.HTTPTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedRequestAfterProcessedTest)
+      Process.register(self(), HandleUnexpectedRequestReceivedAfterProcessedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
@@ -1909,7 +1909,7 @@ defmodule TestServer.HTTPTest do
       end
 
       test "when no frame received" do
-        defmodule WebSocketHandleNoFrameTest do
+        defmodule WebSocketHandleNoFrameReceivedTest do
           use ExUnit.Case
 
           test "fails" do
@@ -1936,7 +1936,7 @@ defmodule TestServer.HTTPTest do
           end
         end
 
-        Process.register(self(), WebSocketHandleNoFrameTest)
+        Process.register(self(), WebSocketHandleNoFrameReceivedTest)
 
         assert io = assert_test_run_failure()
         assert_received {:websocket, websocket_stacktrace_entry}
@@ -1961,7 +1961,7 @@ defmodule TestServer.HTTPTest do
       end
 
       test "when receiving unexpected frame" do
-        defmodule WebSocketHandleUnexpectedFrameTest do
+        defmodule WebSocketHandleUnexpectedFrameReceivedTest do
           use ExUnit.Case
 
           test "fails" do
@@ -1984,7 +1984,7 @@ defmodule TestServer.HTTPTest do
           end
         end
 
-        Process.register(self(), WebSocketHandleUnexpectedFrameTest)
+        Process.register(self(), WebSocketHandleUnexpectedFrameReceivedTest)
 
         assert io = assert_test_run_failure()
         assert_received {:websocket, websocket_stacktrace_entry}
@@ -2004,7 +2004,7 @@ defmodule TestServer.HTTPTest do
       end
 
       test "when receiving unexpected frame before all handlers are processed" do
-        defmodule WebSocketHandleUnexpectedBeforeProcessedTest do
+        defmodule WebSocketHandleUnexpectedFrameReceivedBeforeProcessedTest do
           use ExUnit.Case
 
           test "fails" do
@@ -2034,7 +2034,7 @@ defmodule TestServer.HTTPTest do
           end
         end
 
-        Process.register(self(), WebSocketHandleUnexpectedBeforeProcessedTest)
+        Process.register(self(), WebSocketHandleUnexpectedFrameReceivedBeforeProcessedTest)
 
         assert io = assert_test_run_failure()
         assert_received {:websocket, websocket_stacktrace_entry}
@@ -2057,7 +2057,7 @@ defmodule TestServer.HTTPTest do
       end
 
       test "when receiving unexpected frame after all handlers are processed" do
-        defmodule WebSocketHandleUnexpectedAfterProcessedTest do
+        defmodule WebSocketHandleUnexpectedFrameReceivedAfterProcessedTest do
           use ExUnit.Case
 
           test "fails" do
@@ -2085,7 +2085,7 @@ defmodule TestServer.HTTPTest do
           end
         end
 
-        Process.register(self(), WebSocketHandleUnexpectedAfterProcessedTest)
+        Process.register(self(), WebSocketHandleUnexpectedFrameReceivedAfterProcessedTest)
 
         assert io = assert_test_run_failure()
         assert_received {:websocket, websocket_stacktrace_entry}

@@ -979,7 +979,7 @@ defmodule TestServer.TCPTest do
     end
 
     test "when receiving an unexpected socket" do
-      defmodule ConnectionNoConnectionsTest do
+      defmodule ConnectionUnexpectedSocketReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -996,7 +996,7 @@ defmodule TestServer.TCPTest do
         end
       end
 
-      Process.register(self(), ConnectionNoConnectionsTest)
+      Process.register(self(), ConnectionUnexpectedSocketReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
@@ -1006,7 +1006,7 @@ defmodule TestServer.TCPTest do
         """
         ** (RuntimeError) expected an available connection
 
-        The connection request is rejected because there are no available connections.
+        The socket was closed because there are no available connections.
         """
 
       assert_test_failure_io io, expected_message,
@@ -1016,7 +1016,7 @@ defmodule TestServer.TCPTest do
     end
 
     test "when receiving an unexpected socket after all connections are used" do
-      defmodule ConnectionUnexpectedConnectionAfterUsedTest do
+      defmodule ConnectionUnexpectedSocketReceivedAfterUsedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1040,7 +1040,7 @@ defmodule TestServer.TCPTest do
         end
       end
 
-      Process.register(self(), ConnectionUnexpectedConnectionAfterUsedTest)
+      Process.register(self(), ConnectionUnexpectedSocketReceivedAfterUsedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
@@ -1051,7 +1051,7 @@ defmodule TestServer.TCPTest do
         """
         ** (RuntimeError) expected an available connection
 
-        The connection request is rejected because there are no available connections. The following connections were registered:
+        The socket was closed because there are no available connections. The following connections were registered:
 
           #1: #{format_stacktrace_entry(connection_stacktrace_entry)}
         """
@@ -1207,7 +1207,7 @@ defmodule TestServer.TCPTest do
     end
 
     test "when no data received" do
-      defmodule HandleNoDataTest do
+      defmodule HandleNoDataReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1222,29 +1222,36 @@ defmodule TestServer.TCPTest do
         end
       end
 
-      Process.register(self(), HandleNoDataTest)
+      Process.register(self(), HandleNoDataReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
 
-      assert_test_failure_io io,
-                             """
-                             ** (RuntimeError) expected to receive data before the test ended
+      {_io, [start, start_bang, connection, operation, _caller]} =
+        assert_test_failure_io io,
+                               """
+                               ** (RuntimeError) expected to receive data before the test ended
 
-                             The following handlers are active:
+                               The following handlers are active:
 
-                               #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
-                             """,
-                             stacktrace: [
-                               _start,
-                               _start!,
-                               _handle,
-                               ^{:test, handle_stacktrace_entry}
-                             ]
+                                 #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
+                               """,
+                               stacktrace: [
+                                 _start,
+                                 _start!,
+                                 _connection,
+                                 _handle,
+                                 ^{:test, handle_stacktrace_entry}
+                               ]
+
+      assert String.ends_with?(start, " TestServer.TCP.start/1")
+      assert String.ends_with?(start_bang, " TestServer.TCP.start!/1")
+      assert String.ends_with?(connection, " TestServer.TCP.connection/0")
+      assert String.ends_with?(operation, " TestServer.TCP.handle/1")
     end
 
     test "when receiving unexpected data" do
-      defmodule HandleUnexpectedDataTest do
+      defmodule HandleUnexpectedDataReceivedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1267,7 +1274,7 @@ defmodule TestServer.TCPTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedDataTest)
+      Process.register(self(), HandleUnexpectedDataReceivedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:connection, connection_stacktrace_entry}
@@ -1287,7 +1294,7 @@ defmodule TestServer.TCPTest do
     end
 
     test "when receiving unexpected data before all handlers are processed" do
-      defmodule HandleUnexpectedDataBeforeProcessedTest do
+      defmodule HandleUnexpectedDataReceivedBeforeProcessedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1309,7 +1316,7 @@ defmodule TestServer.TCPTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedDataBeforeProcessedTest)
+      Process.register(self(), HandleUnexpectedDataReceivedBeforeProcessedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
@@ -1329,7 +1336,7 @@ defmodule TestServer.TCPTest do
     end
 
     test "when receiving unexpected data after all handlers are processed" do
-      defmodule HandleUnexpectedDataAfterProcessedTest do
+      defmodule HandleUnexpectedDataReceivedAfterProcessedTest do
         use ExUnit.Case
 
         test "fails" do
@@ -1351,7 +1358,7 @@ defmodule TestServer.TCPTest do
         end
       end
 
-      Process.register(self(), HandleUnexpectedDataAfterProcessedTest)
+      Process.register(self(), HandleUnexpectedDataReceivedAfterProcessedTest)
 
       assert io = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}

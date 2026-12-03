@@ -164,11 +164,11 @@ defmodule TestServer do
 
   defp format_exit(reason), do: Exception.format_exit(reason)
 
-  defp raise_instance_not_found!(instance, stracktrace) do
+  defp raise_instance_not_found!(instance, stacktrace) do
     reraise RuntimeError.exception(
               "expected #{format_instance(instance)} to be a TestServer-managed instance"
             ),
-            stracktrace
+            stacktrace
   end
 
   defp raise_error!(errors) do

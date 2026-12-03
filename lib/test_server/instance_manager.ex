@@ -9,7 +9,7 @@ defmodule TestServer.InstanceManager do
           caller: pid(),
           instance: {module(), pid()},
           stacktrace: TestServer.stacktrace(),
-          ref: reference(),
+          monitor: reference(),
           status: :running | {:stopped, TestServer.stacktrace()} | {:exited, term()},
           errors: [{Exception.t(), TestServer.stacktrace()}]
         }
@@ -99,7 +99,7 @@ defmodule TestServer.InstanceManager do
       caller: caller,
       instance: instance,
       stacktrace: stacktrace,
-      ref: monitor,
+      monitor: monitor,
       status: :running,
       errors: []
     }
@@ -131,7 +131,7 @@ defmodule TestServer.InstanceManager do
       [%{status: :running} = entry] ->
         {_protocol_module, instance_pid} = entry.instance
         alive? = Process.alive?(instance_pid)
-        monitor = entry.ref
+        monitor = entry.monitor
 
         DynamicSupervisor.terminate_child(InstanceSupervisor, instance_pid)
 
@@ -199,7 +199,7 @@ defmodule TestServer.InstanceManager do
   end
 
   defp synchronize_entry(
-         %{status: :running, instance: {_protocol_module, instance_pid}, ref: monitor} = entry,
+         %{status: :running, instance: {_protocol_module, instance_pid}, monitor: monitor} = entry,
          state
        ) do
     case Process.alive?(instance_pid) do
@@ -209,7 +209,7 @@ defmodule TestServer.InstanceManager do
       false ->
         receive do
           {:DOWN, ^monitor, :process, ^instance_pid, reason} ->
-            {[entry], entries} = Enum.split_with(state.entries, &(&1.ref == monitor))
+            {[entry], entries} = Enum.split_with(state.entries, &(&1.monitor == monitor))
             updated_entry = %{entry | status: {:exited, reason}}
 
             {updated_entry, %{state | entries: entries ++ [updated_entry]}}
@@ -218,11 +218,11 @@ defmodule TestServer.InstanceManager do
   end
 
   @impl true
-  def handle_info({:DOWN, ref, :process, _pid, reason}, state) do
-    {ref_entries, entries} = Enum.split_with(state.entries, &(&1.ref == ref))
+  def handle_info({:DOWN, monitor, :process, _pid, reason}, state) do
+    {monitor_entries, entries} = Enum.split_with(state.entries, &(&1.monitor == monitor))
 
-    ref_entries =
-      case ref_entries do
+    monitor_entries =
+      case monitor_entries do
         [] ->
           []
 
@@ -232,7 +232,7 @@ defmodule TestServer.InstanceManager do
           [%{entry | status: {:exited, reason}}]
       end
 
-    {:noreply, %{state | entries: entries ++ ref_entries}}
+    {:noreply, %{state | entries: entries ++ monitor_entries}}
   end
 
   defp abnormal_exit?(:normal), do: false

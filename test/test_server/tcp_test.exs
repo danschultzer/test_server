@@ -873,7 +873,7 @@ defmodule TestServer.TCPTest do
       instance = TestServer.TCP.start!(transport: :tls, tls: tls_options)
 
       assert_raise_at_call RuntimeError,
-                           "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with `[tls: ...]` options containing custom TLS key" do
+                           "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with custom TLS key in `:tls` option" do
         TestServer.TCP.cacerts()
       end
     end
@@ -913,7 +913,7 @@ defmodule TestServer.TCPTest do
                            """
                            expected exactly one instance to be running, got 2
 
-                           Pass the instance to #{format_mfa(TestServer.TCP, :connection, 2)} when running multiple instances.
+                           Pass the instance to #{format_mfa(TestServer.TCP, :connection, 1)} when running multiple instances.
 
                            The following instances are currently running:
 
@@ -1647,7 +1647,7 @@ defmodule TestServer.TCPTest do
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_message = "** (RuntimeError) expected to send TCP reply, got an error: :einval"
+      expected_message = "** (RuntimeError) expected to send TCP data, got an error: :einval"
 
       assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
       assert log =~ "Bad value on output port 'tcp_inet'"
@@ -2216,7 +2216,7 @@ defmodule TestServer.TCPTest do
       assert_received {:send, send_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_message = "** (RuntimeError) expected to send TCP reply, got an error: :einval"
+      expected_message = "** (RuntimeError) expected to send TCP data, got an error: :einval"
 
       assert_test_failure_io io, expected_message, stacktrace: [^{:test, send_stacktrace_entry}]
       assert log =~ "Bad value on output port 'tcp_inet'"

@@ -283,6 +283,7 @@ defmodule TestServer.HTTP do
     stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
     options = TestServer.validate_options!(options, [:host], stacktrace)
     _entry = TestServer.assert_instance_alive!(instance, stacktrace)
+    path = validate_path!(path, stacktrace)
 
     options =
       instance
@@ -295,6 +296,18 @@ defmodule TestServer.HTTP do
     host = TestServer.add_host(options, stacktrace)
 
     "#{scheme}://#{host}:#{port}#{path}"
+  end
+
+  defp validate_path!("", _stacktrace), do: ""
+  defp validate_path!("/" <> _ = path, _stacktrace), do: path
+  defp validate_path!("?" <> _ = path, _stacktrace), do: path
+  defp validate_path!("#" <> _ = path, _stacktrace), do: path
+
+  defp validate_path!(path, stacktrace) do
+    message =
+      "expected path to start with /, got: #{inspect(path)}"
+
+    reraise ArgumentError.exception(message), stacktrace
   end
 
   @doc """
@@ -339,7 +352,7 @@ defmodule TestServer.HTTP do
 
       not Keyword.has_key?(options, :cacerts) ->
         message =
-          "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with `[tls: ...]` options containing custom TLS key"
+          "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with custom TLS key in `:tls` option"
 
         reraise RuntimeError.exception(message), stacktrace
 
@@ -639,10 +652,10 @@ defmodule TestServer.HTTP do
   def websocket_send(websocket), do: websocket_send(websocket, [])
 
   defp raise_websocket_not_found!(instance, websocket_ref, stacktrace) do
-    messsage =
+    message =
       "expected #{TestServer.format_instance(instance)} to have a websocket registered under #{inspect(websocket_ref)}"
 
-    reraise RuntimeError.exception(messsage), stacktrace
+    reraise RuntimeError.exception(message), stacktrace
   end
 
   @doc """

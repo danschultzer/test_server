@@ -589,12 +589,22 @@ defmodule TestServer.HTTPTest do
       end
     end
 
+    test "with invalid path argument" do
+      TestServer.HTTP.start!()
+
+      assert_raise_at_call ArgumentError, "expected path to start with /, got: \"path\"" do
+        TestServer.HTTP.url("path")
+      end
+    end
+
     test "returns" do
       instance = TestServer.HTTP.start!()
       port = instance |> TestServer.HTTP.Instance.options() |> Keyword.fetch!(:port)
 
       assert TestServer.HTTP.url() == "http://localhost:#{port}"
       assert TestServer.HTTP.url("/path") =~ "http://localhost:#{port}/path"
+      assert TestServer.HTTP.url("?a=1") =~ "http://localhost:#{port}?a=1"
+      assert TestServer.HTTP.url("#fragment") =~ "http://localhost:#{port}#fragment"
     end
 
     private_inet_ip = Application.compile_env(:test_server, :private_inet_ip)
@@ -676,7 +686,7 @@ defmodule TestServer.HTTPTest do
       instance = TestServer.HTTP.start!(scheme: :https, tls: tls_options)
 
       assert_raise_at_call RuntimeError,
-                           "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with `[tls: ...]` options containing custom TLS key" do
+                           "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with custom TLS key in `:tls` option" do
         TestServer.HTTP.cacerts()
       end
     end

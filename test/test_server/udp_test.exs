@@ -755,7 +755,7 @@ defmodule TestServer.UDPTest do
       instance = TestServer.UDP.start!(transport: :dtls, tls: tls_options)
 
       assert_raise_at_call RuntimeError,
-                           "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with `[tls: ...]` options containing custom TLS key" do
+                           "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with custom TLS key in `:tls` option" do
         TestServer.UDP.cacerts()
       end
     end
@@ -795,7 +795,7 @@ defmodule TestServer.UDPTest do
                            """
                            expected exactly one instance to be running, got 2
 
-                           Pass the instance to #{format_mfa(TestServer.UDP, :peer, 2)} when running multiple instances.
+                           Pass the instance to #{format_mfa(TestServer.UDP, :peer, 1)} when running multiple instances.
 
                            The following instances are currently running:
 
@@ -1539,7 +1539,7 @@ defmodule TestServer.UDPTest do
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_message = "** (RuntimeError) expected to send UDP reply, got an error: :einval"
+      expected_message = "** (RuntimeError) expected to send UDP data, got an error: :einval"
 
       assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
       assert log =~ "Bad value on output port 'udp_inet'"
@@ -1828,7 +1828,7 @@ defmodule TestServer.UDPTest do
       assert_received {:send, send_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_message = "** (RuntimeError) expected to send UDP reply, got an error: :einval"
+      expected_message = "** (RuntimeError) expected to send UDP data, got an error: :einval"
 
       assert_test_failure_io io, expected_message, stacktrace: [^{:test, send_stacktrace_entry}]
       assert log =~ "Bad value on output port 'udp_inet'"

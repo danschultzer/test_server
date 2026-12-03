@@ -1,5 +1,5 @@
 defmodule TestServer.Integration.TCP.GenSMTPTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   # Remove when Elixir 1.18 is required
   if Version.match?(System.version(), "< 1.18.0") do

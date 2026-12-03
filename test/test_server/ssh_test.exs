@@ -1432,12 +1432,12 @@ defmodule TestServer.SSHTest do
       assert_received {:data, data}
       assert_received {:match, match_stacktrace_entry}
 
-      expected_messsage = "** (RuntimeError) boom"
+      expected_message = "** (RuntimeError) boom"
 
-      assert_test_failure_io io, expected_messsage,
+      assert_test_failure_io io, expected_message,
         stacktrace: [^match_stacktrace_entry | _full_stacktrace]
 
-      assert data == expected_messsage
+      assert data == expected_message
     end
 
     test "with `:match` function" do
@@ -1482,10 +1482,10 @@ defmodule TestServer.SSHTest do
       assert_received {:to, to_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_messsage = "** (RuntimeError) boom"
+      expected_message = "** (RuntimeError) boom"
 
       {_io, stacktrace} =
-        assert_test_failure_io io, expected_messsage,
+        assert_test_failure_io io, expected_message,
           stacktrace: [^to_stacktrace_entry | _full_stacktrace]
 
       assert Enum.any?(
@@ -1493,7 +1493,7 @@ defmodule TestServer.SSHTest do
                &String.ends_with?(&1, " TestServer.SSH.Instance.try_run_handler/5")
              )
 
-      assert data == expected_messsage
+      assert data == expected_message
     end
 
     test "with `:to` 3-arity function with invalid response" do
@@ -1521,7 +1521,7 @@ defmodule TestServer.SSHTest do
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_messsage =
+      expected_message =
         """
         ** (RuntimeError) expected valid callback response, got: :invalid
 
@@ -1531,10 +1531,8 @@ defmodule TestServer.SSHTest do
           - {:stop, channel_id, state}
         """
 
-      assert_test_failure_io io, expected_messsage,
-        stacktrace: [^{:test, handle_stacktrace_entry}]
-
-      assert data == expected_messsage
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "with `:to` 3-arity function returning `{:ok, state}` response" do
@@ -1606,12 +1604,12 @@ defmodule TestServer.SSHTest do
       assert_received {:data, data}
       assert_received {:to, to_stacktrace_entry}
 
-      expected_messsage = "** (RuntimeError) boom"
+      expected_message = "** (RuntimeError) boom"
 
-      assert_test_failure_io io, expected_messsage,
+      assert_test_failure_io io, expected_message,
         stacktrace: [^to_stacktrace_entry | _full_stacktrace]
 
-      assert data == expected_messsage
+      assert data == expected_message
     end
 
     test "with `:to` 2-arity function with invalid response" do
@@ -1639,7 +1637,7 @@ defmodule TestServer.SSHTest do
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_messsage =
+      expected_message =
         """
         ** (RuntimeError) expected valid callback response, got: :invalid
 
@@ -1651,10 +1649,8 @@ defmodule TestServer.SSHTest do
           - {:ok, options, state}
         """
 
-      assert_test_failure_io io, expected_messsage,
-        stacktrace: [^{:test, handle_stacktrace_entry}]
-
-      assert data == expected_messsage
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "with `:to` 2-arity function with `{:reply, data, state}` response" do
@@ -1747,17 +1743,15 @@ defmodule TestServer.SSHTest do
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_messsage =
+      expected_message =
         """
         ** (RuntimeError) expected valid options in callback response, got: :invalid
 
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_messsage,
-        stacktrace: [^{:test, handle_stacktrace_entry}]
-
-      assert data == expected_messsage
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with invalid option keys" do
@@ -1789,17 +1783,15 @@ defmodule TestServer.SSHTest do
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_messsage =
+      expected_message =
         """
         ** (RuntimeError) expected valid options in callback response, got: [invalid: :option]
 
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_messsage,
-        stacktrace: [^{:test, handle_stacktrace_entry}]
-
-      assert data == expected_messsage
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with invalid `:close` option" do
@@ -1831,17 +1823,15 @@ defmodule TestServer.SSHTest do
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_messsage =
+      expected_message =
         """
         ** (RuntimeError) expected valid options in callback response, got: [close: :invalid]
 
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_messsage,
-        stacktrace: [^{:test, handle_stacktrace_entry}]
-
-      assert data == expected_messsage
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with invalid `:exit_status` option" do
@@ -1873,17 +1863,15 @@ defmodule TestServer.SSHTest do
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_messsage =
+      expected_message =
         """
         ** (RuntimeError) expected valid options in callback response, got: [exit_status: :invalid]
 
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_messsage,
-        stacktrace: [^{:test, handle_stacktrace_entry}]
-
-      assert data == expected_messsage
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with out of range `:exit_status` option" do
@@ -1915,17 +1903,15 @@ defmodule TestServer.SSHTest do
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_messsage =
+      expected_message =
         """
         ** (RuntimeError) expected valid options in callback response, got: [exit_status: #{0xFFFF_FFFF + 1}]
 
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_messsage,
-        stacktrace: [^{:test, handle_stacktrace_entry}]
-
-      assert data == expected_messsage
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with invalid `:data_type_code` option" do
@@ -1957,17 +1943,15 @@ defmodule TestServer.SSHTest do
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_messsage =
+      expected_message =
         """
         ** (RuntimeError) expected valid options in callback response, got: [data_type_code: :invalid]
 
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_messsage,
-        stacktrace: [^{:test, handle_stacktrace_entry}]
-
-      assert data == expected_messsage
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "with `:to` 2-arity function with `{:reply, {data, options}, state}` response with out of range `:data_type_code` option" do
@@ -1999,17 +1983,15 @@ defmodule TestServer.SSHTest do
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
-      expected_messsage =
+      expected_message =
         """
         ** (RuntimeError) expected valid options in callback response, got: [data_type_code: #{0xFFFF_FFFF + 1}]
 
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_messsage,
-        stacktrace: [^{:test, handle_stacktrace_entry}]
-
-      assert data == expected_messsage
+      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert data == expected_message
     end
 
     test "with `:to` 2-arity function with `{:ok, state}` response" do

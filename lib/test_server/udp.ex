@@ -182,7 +182,7 @@ defmodule TestServer.UDP do
   @spec stop(TestServer.instance()) :: :ok
   def stop({__MODULE__, _instance_pid} = instance) do
     stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
-    _entry_ = TestServer.assert_instance_alive!(instance, stacktrace)
+    _entry = TestServer.assert_instance_alive!(instance, stacktrace)
     receiver_pid = instance |> Instance.options() |> Keyword.fetch!(:receiver)
     monitor = Process.monitor(receiver_pid)
 
@@ -290,7 +290,7 @@ defmodule TestServer.UDP do
 
       not Keyword.has_key?(options, :cacerts) ->
         message =
-          "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with `[tls: ...]` options containing custom TLS key"
+          "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with custom TLS key in `:tls` option"
 
         reraise RuntimeError.exception(message), stacktrace
 
@@ -323,7 +323,7 @@ defmodule TestServer.UDP do
   @spec peer() :: peer()
   def peer do
     stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
-    instance = TestServer.get_or_start_current_instance(__MODULE__, {:peer, 2}, stacktrace)
+    instance = TestServer.get_or_start_current_instance(__MODULE__, {:peer, 1}, stacktrace)
 
     peer(instance)
   end

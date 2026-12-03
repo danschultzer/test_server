@@ -21,7 +21,7 @@ Elixir formatter, `Credo`, and `:dialyzer` are used:
 ```bash
 mix compile --warnings-as-errors
 mix format --check-formatted
-mix credo --strict
+mix credo --strict --ignore design.alias,MissedMetadataKeyInLoggerConfig
 mix dialyzer
 ```
 

@@ -34,7 +34,7 @@ defmodule TestServer.InetDB do
   end
 
   defp cleanup_dead_entries(state) do
-    Enum.reduce(state.entries, state, fn %{ref: monitor, caller: caller_pid}, state ->
+    Enum.reduce(state.entries, state, fn %{monitor: monitor, caller: caller_pid}, state ->
       case Process.alive?(caller_pid) do
         true -> state
         false -> remove_entry(monitor, state)
@@ -45,7 +45,7 @@ defmodule TestServer.InetDB do
   defp remove_entry(monitor, state) do
     Process.demonitor(monitor, [:flush])
 
-    {removed, entries} = Enum.split_with(state.entries, &(&1.ref == monitor))
+    {removed, entries} = Enum.split_with(state.entries, &(&1.monitor == monitor))
 
     Enum.each(removed, fn
       %{owned?: true, ip: ip, name: name} ->
@@ -98,7 +98,7 @@ defmodule TestServer.InetDB do
         end
 
         entry = %{
-          ref: Process.monitor(caller_pid),
+          monitor: Process.monitor(caller_pid),
           ip: ip,
           name: name,
           caller: caller_pid,
@@ -144,7 +144,7 @@ defmodule TestServer.InetDB do
   @impl true
   def terminate(_reason, state) do
     state.entries
-    |> Enum.map(& &1.ref)
+    |> Enum.map(& &1.monitor)
     |> Enum.reduce(state, &remove_entry/2)
     |> reset_inet_lookup()
 

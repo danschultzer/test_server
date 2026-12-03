@@ -377,7 +377,7 @@ defmodule TestServer.TCP.Server do
         {:ok, socket, state}
 
       {:error, reason} ->
-        message = "expected to send TCP reply, got an error: #{inspect(reason)}"
+        message = "expected to send TCP data, got an error: #{inspect(reason)}"
 
         {:error, {RuntimeError.exception(message), stacktrace}}
     end

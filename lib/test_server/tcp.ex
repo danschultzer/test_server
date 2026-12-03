@@ -298,7 +298,7 @@ defmodule TestServer.TCP do
 
       not Keyword.has_key?(options, :cacerts) ->
         message =
-          "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with `[tls: ...]` options containing custom TLS key"
+          "expected #{TestServer.format_instance(instance)} to have generated CA certificates, but it was started with custom TLS key in `:tls` option"
 
         reraise RuntimeError.exception(message), stacktrace
 
@@ -331,7 +331,7 @@ defmodule TestServer.TCP do
   @spec connection() :: connection()
   def connection do
     stacktrace = TestServer.capture_caller_stacktrace(__MODULE__)
-    instance = TestServer.get_or_start_current_instance(__MODULE__, {:connection, 2}, stacktrace)
+    instance = TestServer.get_or_start_current_instance(__MODULE__, {:connection, 1}, stacktrace)
 
     connection(instance)
   end

@@ -336,7 +336,7 @@ defmodule TestServer.UDP.Server do
         {:ok, socket, state}
 
       {:error, reason} ->
-        message = "expected to send UDP reply, got an error: #{inspect(reason)}"
+        message = "expected to send UDP data, got an error: #{inspect(reason)}"
 
         {:error, {RuntimeError.exception(message), stacktrace}}
     end

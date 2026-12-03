@@ -467,7 +467,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), StartInstanceCrashTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -476,8 +476,14 @@ defmodule TestServer.SSHTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.SSH, :start, 1, _},
+                          {TestServer.SSH, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "when daemon exits" do
@@ -505,8 +511,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), StartDaemonCrashTest)
 
-      {io, _log} = with_log(fn -> assert_test_run_failure() end)
-
+      assert {{io, stacktrace}, _log} = with_log(fn -> assert_test_run_failure() end)
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -515,8 +520,14 @@ defmodule TestServer.SSHTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown: :killed
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.SSH, :start, 1, _},
+                          {TestServer.SSH, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
   end
 
@@ -910,7 +921,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), ChannelNoSessionChannelReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:channel, channel_stacktrace_entry_1}
       assert_received {:channel, channel_stacktrace_entry_2}
@@ -921,8 +932,14 @@ defmodule TestServer.SSHTest do
 
                                #1: #{format_stacktrace_entry(channel_stacktrace_entry_1)}
                                #2: #{format_stacktrace_entry(channel_stacktrace_entry_2)}
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.SSH, :start, 1, _},
+                          {TestServer.SSH, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "when receiving an unexpected session channel" do
@@ -945,7 +962,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), ChannelUnexpectedSessionChannelReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
 
       expected_message =
@@ -955,8 +972,14 @@ defmodule TestServer.SSHTest do
         The session channel was closed because there are no available channels.
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.SSH, :start, 1, _},
+                          {TestServer.SSH, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "when receiving an unexpected session channel after all channels are used" do
@@ -991,7 +1014,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), ChannelUnexpectedSessionChannelReceivedAfterUsedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:handle, handle_stacktrace_entry}
 
@@ -1002,8 +1025,14 @@ defmodule TestServer.SSHTest do
                              The session channel was closed because there are no available channels. The following channels were registered:
 
                                #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.SSH, :start, 1, _},
+                          {TestServer.SSH, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "with multiple channels" do
@@ -1252,32 +1281,28 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleNoMessageReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry_1}
       assert_received {:handle, handle_stacktrace_entry_2}
 
-      {_io, [start, start_bang, channel, operation, _caller]} =
-        assert_test_failure_io io,
-                               """
-                               ** (RuntimeError) expected to receive a message before the test ended
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected to receive a message before the test ended
 
-                               The following handlers are active:
+                             The following handlers are active:
 
-                                 #1: #{format_stacktrace_entry(handle_stacktrace_entry_1)}
-                                 #2: #{format_stacktrace_entry(handle_stacktrace_entry_2)}
-                               """,
-                               stacktrace: [
-                                 _start,
-                                 _start!,
-                                 _channel,
-                                 _handle,
-                                 ^{:test, handle_stacktrace_entry_1}
-                               ]
+                               #1: #{format_stacktrace_entry(handle_stacktrace_entry_1)}
+                               #2: #{format_stacktrace_entry(handle_stacktrace_entry_2)}
+                             """
 
-      assert String.ends_with?(start, " TestServer.SSH.start/1")
-      assert String.ends_with?(start_bang, " TestServer.SSH.start!/1")
-      assert String.ends_with?(channel, " TestServer.SSH.channel/1")
-      assert String.ends_with?(operation, " TestServer.SSH.handle/1")
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.SSH, :start, 1, _},
+                          {TestServer.SSH, :start!, 1, _},
+                          {TestServer.SSH, :channel, 1, _},
+                          {TestServer.SSH, :handle, 1, _},
+                          ^handle_stacktrace_entry_1
+                        ]
     end
 
     test "when receiving unexpected message" do
@@ -1304,7 +1329,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleUnexpectedMessageReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:channel, channel_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1315,9 +1340,8 @@ defmodule TestServer.SSHTest do
         There are no active handlers.
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^{:test, channel_stacktrace_entry}]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^channel_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1344,7 +1368,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleUnexpectedMessageReceivedBeforeProcessedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_receive {:data, data}
 
@@ -1357,7 +1381,8 @@ defmodule TestServer.SSHTest do
           #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1388,7 +1413,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleUnexpectedMessageReceivedAfterProcessedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1401,7 +1426,8 @@ defmodule TestServer.SSHTest do
           #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1428,15 +1454,14 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleMatchFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:data, data}
       assert_received {:match, match_stacktrace_entry}
 
       expected_message = "** (RuntimeError) boom"
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^match_stacktrace_entry | _full_stacktrace]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^match_stacktrace_entry | _full_stacktrace]
       assert data == expected_message
     end
 
@@ -1478,21 +1503,15 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleTo3ArityFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:to, to_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) boom"
 
-      {_io, stacktrace} =
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^to_stacktrace_entry | _full_stacktrace]
-
-      assert Enum.any?(
-               stacktrace,
-               &String.ends_with?(&1, " TestServer.SSH.Instance.try_run_handler/5")
-             )
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^to_stacktrace_entry | _full_stacktrace]
+      assert Enum.any?(stacktrace, &match?({TestServer.SSH.Instance, :try_run_handler, 5, _}, &1))
       assert data == expected_message
     end
 
@@ -1517,7 +1536,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleTo3ArityFunctionInvalidResponseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1531,7 +1550,8 @@ defmodule TestServer.SSHTest do
           - {:stop, channel_id, state}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1600,15 +1620,14 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleTo2ArityFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:data, data}
       assert_received {:to, to_stacktrace_entry}
 
       expected_message = "** (RuntimeError) boom"
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^to_stacktrace_entry | _full_stacktrace]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^to_stacktrace_entry | _full_stacktrace]
       assert data == expected_message
     end
 
@@ -1633,7 +1652,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleTo2ArityFunctionInvalidResponseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1649,7 +1668,8 @@ defmodule TestServer.SSHTest do
           - {:ok, options, state}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1739,7 +1759,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleTo2ArityFunctionInvalidOptionsTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1750,7 +1770,8 @@ defmodule TestServer.SSHTest do
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1779,7 +1800,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleTo2ArityFunctionInvalidOptionKeysTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1790,7 +1811,8 @@ defmodule TestServer.SSHTest do
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1819,7 +1841,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleTo2ArityFunctionInvalidCloseOptionTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1830,7 +1852,8 @@ defmodule TestServer.SSHTest do
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1859,7 +1882,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleTo2ArityFunctionInvalidExitStatusOptionTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1870,7 +1893,8 @@ defmodule TestServer.SSHTest do
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1899,7 +1923,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleTo2ArityFunctionOutOfRangeExitStatusOptionTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1910,7 +1934,8 @@ defmodule TestServer.SSHTest do
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1939,7 +1964,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleTo2ArityFunctionInvalidDataTypeCodeOptionTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1950,7 +1975,8 @@ defmodule TestServer.SSHTest do
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1979,7 +2005,7 @@ defmodule TestServer.SSHTest do
 
       Process.register(self(), HandleTo2ArityFunctionOutOfRangeDataTypeCodeOptionTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1990,7 +2016,8 @@ defmodule TestServer.SSHTest do
         Valid options: [:exit_status, :data_type_code, :close]
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 

@@ -219,7 +219,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), StartInstanceCrashTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -228,8 +228,14 @@ defmodule TestServer.TCPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.TCP, :start, 1, _},
+                          {TestServer.TCP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "when acceptor process exits" do
@@ -257,7 +263,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), StartAcceptorProcessCrashTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -266,8 +272,14 @@ defmodule TestServer.TCPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown: :killed
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.TCP, :start, 1, _},
+                          {TestServer.TCP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "when socket process exits" do
@@ -298,7 +310,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), StartSocketProcessCrashTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -307,8 +319,14 @@ defmodule TestServer.TCPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown: :killed
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.TCP, :start, 1, _},
+                          {TestServer.TCP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     @accept_tls [cb_info: {TLSTransport, :tcp, :tcp_closed, :tcp_error, :tcp_passive}]
@@ -361,27 +379,35 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), StartTransportAcceptErrorTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
       assert_received {:reason, reason}
       assert_received {:log, log}
 
-      expected_message =
+      expected_error_message =
         """
         ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
         ** (RuntimeError) expected listener to accept socket, got: :einval
         """
 
-      expected_message_trace = "TestServer.TCP.Server.accept_loop/2"
+      expected_trace = "TestServer.TCP.Server.accept_loop/2"
+
+      expected_message =
+        ~r/\A#{Regex.escape(expected_error_message)}.*#{Regex.escape(expected_trace)}/s
 
       expected_log =
         "** (RuntimeError) expected listener to accept socket, got: :einval"
 
-      assert_test_failure_io io,
-                             ~r/\A#{Regex.escape(String.trim_trailing(expected_message))}.*#{Regex.escape(expected_message_trace)}/s,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.TCP, :start, 1, _},
+                          {TestServer.TCP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert log =~ expected_log
       assert {%RuntimeError{} = error, [{TestServer.TCP.Server, :accept_loop, 2, _} | _]} = reason
@@ -427,7 +453,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), StartTransportAcceptErrorInstanceDeadTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
       assert_received {:result, result}
@@ -438,8 +464,14 @@ defmodule TestServer.TCPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.TCP, :start, 1, _},
+                          {TestServer.TCP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert result == {:error, :einval}
       assert reason == {:shutdown, :closed}
@@ -493,7 +525,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), StartTransportAcceptExitTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
       assert_received {:reason, reason}
@@ -504,8 +536,14 @@ defmodule TestServer.TCPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown: #{inspect(reason)}
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.TCP, :start, 1, _},
+                          {TestServer.TCP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert log =~ "** (stop) exited in: :gen_server.call"
       assert {:noproc, {:gen_server, :call, [_tracker, _request, :infinity]}} = reason
@@ -549,19 +587,24 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), StartTransportAcceptExitInstanceDeadTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
-      assert_received {:reason, reason}
-
       assert_received {:start, start_stacktrace_entry}
+      assert_received {:reason, reason}
 
       assert_test_failure_io io,
                              """
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.TCP, :start, 1, _},
+                          {TestServer.TCP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert reason == {:shutdown, :closed}
     end
@@ -954,28 +997,25 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), ConnectionNoSocketReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:connection, connection_stacktrace_entry_1}
       assert_received {:connection, connection_stacktrace_entry_2}
 
-      {_io, [start, start_bang, operation, _caller]} =
-        assert_test_failure_io io,
-                               """
-                               ** (RuntimeError) expected all connections to be used before the test ended
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected all connections to be used before the test ended
 
-                                 #1: #{format_stacktrace_entry(connection_stacktrace_entry_1)}
-                                 #2: #{format_stacktrace_entry(connection_stacktrace_entry_2)}
-                               """,
-                               stacktrace: [
-                                 _start,
-                                 _start!,
-                                 _connection,
-                                 ^{:test, connection_stacktrace_entry_1}
-                               ]
+                               #1: #{format_stacktrace_entry(connection_stacktrace_entry_1)}
+                               #2: #{format_stacktrace_entry(connection_stacktrace_entry_2)}
+                             """
 
-      assert String.ends_with?(start, " TestServer.TCP.start/1")
-      assert String.ends_with?(start_bang, " TestServer.TCP.start!/1")
-      assert String.ends_with?(operation, " TestServer.TCP.connection/0")
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.TCP, :start, 1, _},
+                          {TestServer.TCP, :start!, 1, _},
+                          {TestServer.TCP, :connection, 0, _},
+                          ^connection_stacktrace_entry_1
+                        ]
     end
 
     test "when receiving an unexpected socket" do
@@ -998,7 +1038,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), ConnectionUnexpectedSocketReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1009,8 +1049,14 @@ defmodule TestServer.TCPTest do
         The socket was closed because there are no available connections.
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.TCP, :start, 1, _},
+                          {TestServer.TCP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert data == expected_message
     end
@@ -1042,7 +1088,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), ConnectionUnexpectedSocketReceivedAfterUsedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:connection, connection_stacktrace_entry}
       assert_received {:data, data}
@@ -1056,8 +1102,14 @@ defmodule TestServer.TCPTest do
           #1: #{format_stacktrace_entry(connection_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.TCP, :start, 1, _},
+                          {TestServer.TCP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert data == expected_message
     end
@@ -1224,30 +1276,26 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleNoDataReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
 
-      {_io, [start, start_bang, connection, operation, _caller]} =
-        assert_test_failure_io io,
-                               """
-                               ** (RuntimeError) expected to receive data before the test ended
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected to receive data before the test ended
 
-                               The following handlers are active:
+                             The following handlers are active:
 
-                                 #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
-                               """,
-                               stacktrace: [
-                                 _start,
-                                 _start!,
-                                 _connection,
-                                 _handle,
-                                 ^{:test, handle_stacktrace_entry}
-                               ]
+                               #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
+                             """
 
-      assert String.ends_with?(start, " TestServer.TCP.start/1")
-      assert String.ends_with?(start_bang, " TestServer.TCP.start!/1")
-      assert String.ends_with?(connection, " TestServer.TCP.connection/0")
-      assert String.ends_with?(operation, " TestServer.TCP.handle/1")
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.TCP, :start, 1, _},
+                          {TestServer.TCP, :start!, 1, _},
+                          {TestServer.TCP, :connection, 0, _},
+                          {TestServer.TCP, :handle, 1, _},
+                          ^handle_stacktrace_entry
+                        ]
     end
 
     test "when receiving unexpected data" do
@@ -1276,7 +1324,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleUnexpectedDataReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:connection, connection_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1287,9 +1335,8 @@ defmodule TestServer.TCPTest do
         There are no active handlers.
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^{:test, connection_stacktrace_entry}]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^connection_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1318,7 +1365,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleUnexpectedDataReceivedBeforeProcessedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1331,7 +1378,8 @@ defmodule TestServer.TCPTest do
           #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1360,7 +1408,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleUnexpectedDataReceivedAfterProcessedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1373,7 +1421,8 @@ defmodule TestServer.TCPTest do
           #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1426,15 +1475,14 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleTCPErrorTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:connection, connection_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) expected TCP data, got TCP error: :error"
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^{:test, connection_stacktrace_entry}]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^connection_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1472,15 +1520,14 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleSSLErrorTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:connection, connection_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) expected TCP data, got SSL error: :test"
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^{:test, connection_stacktrace_entry}]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^connection_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1510,15 +1557,14 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleMatchFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:match, match_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) boom"
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^match_stacktrace_entry | _full_stacktrace]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^match_stacktrace_entry | _full_stacktrace]
       assert data == expected_message
     end
 
@@ -1563,21 +1609,15 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleToFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:to, to_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) boom"
 
-      {_io, stacktrace} =
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^to_stacktrace_entry | _full_stacktrace]
-
-      assert Enum.any?(
-               stacktrace,
-               &String.ends_with?(&1, " TestServer.TCP.Instance.try_run_handler/4")
-             )
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^to_stacktrace_entry | _full_stacktrace]
+      assert Enum.any?(stacktrace, &match?({TestServer.TCP.Instance, :try_run_handler, 4, _}, &1))
       assert data == expected_message
     end
 
@@ -1604,7 +1644,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleToInvalidResponseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1619,7 +1659,8 @@ defmodule TestServer.TCPTest do
           - {:ok, state}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1650,14 +1691,14 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleToReplyResponseInvalidDataTest)
 
-      {io, log} = with_log(fn -> assert_test_run_failure() end)
-
+      assert {{io, stacktrace}, log} = with_log(fn -> assert_test_run_failure() end)
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) expected to send TCP data, got an error: :einval"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert log =~ "Bad value on output port 'tcp_inet'"
       assert data == expected_message
     end
@@ -1697,7 +1738,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleToReplyResponseInvalidReplyOptionsTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1708,7 +1749,8 @@ defmodule TestServer.TCPTest do
         Valid options: [:upgrade]
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1738,7 +1780,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleToReplyResponseInvalidReplyOptionKeysTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1749,7 +1791,8 @@ defmodule TestServer.TCPTest do
         Valid options: [:upgrade]
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1779,14 +1822,15 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleToReplyResponseInvalidUpgradeOptionsTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message =
         "** (RuntimeError) expected TCP to TLS transport upgrade, got: TCP to UDP"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1816,14 +1860,15 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleToReplyResponseNoTLSTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message =
         "** (RuntimeError) expected [transport: [:tcp, :tls]] in options to allow for TLS upgrade, got: [transport: [:tcp]]"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1855,14 +1900,15 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleToReplyResponseInvalidTransportSwitchTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message =
         "** (RuntimeError) expected TCP to TLS transport upgrade, got: TLS to TLS"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1894,12 +1940,13 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), HandleToReplyResponseHandshakeFailsTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
 
       assert_test_failure_io io,
-                             "** (RuntimeError) expected to upgrade TCP transport, got an error: :closed",
-                             stacktrace: [^{:test, handle_stacktrace_entry}]
+                             "** (RuntimeError) expected to upgrade TCP transport, got an error: :closed"
+
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
     end
 
     test "when `:to` function returns `{:reply, {data, options}, state}` with reply option `upgrade: :tls`" do
@@ -2137,15 +2184,14 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), SendToFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:data, data}
       assert_received {:to, to_stacktrace_entry}
 
       expected_message = "** (RuntimeError) boom"
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^to_stacktrace_entry | _full_stacktrace]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^to_stacktrace_entry | _full_stacktrace]
       assert data == expected_message
     end
 
@@ -2173,7 +2219,7 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), SendToInvalidResponseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:send, send_stacktrace_entry}
       assert_received {:data, data}
 
@@ -2187,7 +2233,8 @@ defmodule TestServer.TCPTest do
           - {:ok, state}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, send_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^send_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -2219,14 +2266,14 @@ defmodule TestServer.TCPTest do
 
       Process.register(self(), SendToReplyResponseInvalidDataTest)
 
-      {io, log} = with_log(fn -> assert_test_run_failure() end)
-
+      assert {{io, stacktrace}, log} = with_log(fn -> assert_test_run_failure() end)
       assert_received {:send, send_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) expected to send TCP data, got an error: :einval"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, send_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^send_stacktrace_entry]
       assert log =~ "Bad value on output port 'tcp_inet'"
       assert data == expected_message
     end

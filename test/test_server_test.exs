@@ -221,7 +221,7 @@ defmodule TestServerTest do
 
       Process.register(self(), StartInstanceInstanceCrashTest)
 
-      assert {io, log} = with_log(fn -> assert_test_run_failure() end)
+      assert {{io, []}, log} = with_log(fn -> assert_test_run_failure() end)
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
       assert_received {:test_pid, test_pid}
 
@@ -273,7 +273,7 @@ defmodule TestServerTest do
 
       Process.register(self(), StartInstanceTestEndInstanceCrashTest)
 
-      assert {io, log} = with_log(fn -> assert_test_run_failure() end)
+      assert {{io, stacktrace}, log} = with_log(fn -> assert_test_run_failure() end)
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -294,11 +294,13 @@ defmodule TestServerTest do
         """
 
       assert_test_failure_io io,
-                             ~r/#{Regex.escape(expected_io)}/,
-                             stacktrace: [
-                               ^FakeProtocol.start_stacktrace_entry(),
-                               ^{:test, start_stacktrace_entry}
-                             ]
+                             ~r/#{Regex.escape(expected_io)}/
+
+      assert_stacktrace stacktrace,
+                        [
+                          ^FakeProtocol.start_stacktrace_entry(),
+                          ^start_stacktrace_entry
+                        ]
 
       assert log =~ expected_log
       assert %{active: 0} = DynamicSupervisor.count_children(TestServer.InstanceSupervisor)
@@ -350,7 +352,7 @@ defmodule TestServerTest do
 
       Process.register(self(), StartInstanceTestEndInstanceExitedBeforeVerifyTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -359,12 +361,14 @@ defmodule TestServerTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown
-                             """,
-                             stacktrace: [
-                               ^FakeProtocol.start_stacktrace_entry(),
-                               ^FakeProtocol.start_bang_stacktrace_entry(),
-                               ^{:test, start_stacktrace_entry}
-                             ]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          ^FakeProtocol.start_stacktrace_entry(),
+                          ^FakeProtocol.start_bang_stacktrace_entry(),
+                          ^start_stacktrace_entry
+                        ]
 
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
     end
@@ -393,16 +397,18 @@ defmodule TestServerTest do
 
       Process.register(self(), StartInstanceTestEndInstanceDoesNotExistTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
       assert_test_failure_io io,
-                             "** (RuntimeError) expected #{TestServer.format_instance(instance)} to be a TestServer-managed instance",
-                             stacktrace: [
-                               ^FakeProtocol.start_stacktrace_entry(),
-                               ^{:test, start_stacktrace_entry}
-                             ]
+                             "** (RuntimeError) expected #{TestServer.format_instance(instance)} to be a TestServer-managed instance"
+
+      assert_stacktrace stacktrace,
+                        [
+                          ^FakeProtocol.start_stacktrace_entry(),
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "when test ends when verify_instance_fn raises exception" do
@@ -424,23 +430,12 @@ defmodule TestServerTest do
 
       Process.register(self(), StartInstanceTestEndVerifyInstanceFnFailsTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:verify_instance, verify_instance_stacktrace_entry}
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
-
-      {_io, stacktrace} =
-        assert_test_failure_io io,
-                               "** (RuntimeError) boom",
-                               stacktrace: [
-                                 ^verify_instance_stacktrace_entry
-                                 | _full_trace
-                               ]
-
-      assert String.ends_with?(
-               List.last(stacktrace),
-               "ExUnit.OnExitHandler.on_exit_runner_loop/0"
-             )
-
+      assert_test_failure_io io, "** (RuntimeError) boom"
+      assert_stacktrace stacktrace, [^verify_instance_stacktrace_entry | _full_trace]
+      assert {ExUnit.OnExitHandler, :on_exit_runner_loop, 0, _} = List.last(stacktrace)
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
       refute Process.alive?(instance_pid)
     end
@@ -464,19 +459,12 @@ defmodule TestServerTest do
 
       Process.register(self(), StartInstanceTestEndVerifyExitsTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:verify_instance, verify_instance_stacktrace_entry}
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
-
-      {_io, stacktrace} =
-        assert_test_failure_io io,
-                               "** (exit) :boom",
-                               stacktrace: [
-                                 ^verify_instance_stacktrace_entry
-                                 | _full_trace
-                               ]
-
-      assert List.last(stacktrace) =~ "ExUnit.OnExitHandler"
+      assert_test_failure_io io, "** (exit) :boom"
+      assert_stacktrace stacktrace, [^verify_instance_stacktrace_entry | _full_trace]
+      assert {ExUnit.OnExitHandler, _, _, _} = List.last(stacktrace)
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
       refute Process.alive?(instance_pid)
     end
@@ -501,18 +489,11 @@ defmodule TestServerTest do
 
       Process.register(self(), StartInstanceTestEndStoppingInstanceFailsTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
-
-      {_io, stacktrace} =
-        assert_test_failure_io io,
-                               "** (RuntimeError) boom",
-                               stacktrace: [
-                                 ^FakeProtocol.stop_raise_stacktrace_entry()
-                                 | _full_trace
-                               ]
-
-      assert List.last(stacktrace) =~ "ExUnit.OnExitHandler"
+      assert_test_failure_io io, "** (RuntimeError) boom"
+      assert_stacktrace stacktrace, [^FakeProtocol.stop_raise_stacktrace_entry() | _full_trace]
+      assert {ExUnit.OnExitHandler, _, _, _} = List.last(stacktrace)
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
       refute Process.alive?(instance_pid)
     end
@@ -536,14 +517,12 @@ defmodule TestServerTest do
 
       Process.register(self(), StartInstanceTestEndVerifyManyErrorsTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, {FakeProtocol, instance_pid} = instance}
       assert_received {:error, {error_1, _stacktrace}}
 
-      assert_test_failure_io io,
-                             "** (RuntimeError) #{Exception.message(error_1)}",
-                             stacktrace: [@dummy_stacktrace_entry]
-
+      assert_test_failure_io io, "** (RuntimeError) #{Exception.message(error_1)}"
+      assert_stacktrace stacktrace, [@dummy_stacktrace_entry]
       assert TestServer.InstanceManager.fetch_instance_entry(instance) == {:error, :not_found}
       refute Process.alive?(instance_pid)
     end
@@ -565,11 +544,9 @@ defmodule TestServerTest do
         end
       end
 
-      assert io = assert_test_run_failure()
-
-      assert_test_failure_io io,
-                             "** (ArgumentError) verification exception",
-                             stacktrace: [@dummy_stacktrace_entry]
+      assert {io, stacktrace} = assert_test_run_failure()
+      assert_test_failure_io io, "** (ArgumentError) verification exception"
+      assert_stacktrace stacktrace, [@dummy_stacktrace_entry]
     end
   end
 

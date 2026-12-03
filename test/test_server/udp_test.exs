@@ -210,7 +210,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), StartInstanceCrashTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -219,8 +219,14 @@ defmodule TestServer.UDPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.UDP, :start, 1, _},
+                          {TestServer.UDP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "when receiver process exits" do
@@ -248,9 +254,8 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), StartReceiverProcessCrashTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
-
       assert_received {:start, start_stacktrace_entry}
 
       assert_test_failure_io io,
@@ -258,8 +263,14 @@ defmodule TestServer.UDPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown: :killed
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.UDP, :start, 1, _},
+                          {TestServer.UDP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "with `transport: :dtls` option when receiver exits" do
@@ -287,7 +298,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), StartDtlsReceiverProcessCrashTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -296,8 +307,14 @@ defmodule TestServer.UDPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown: :killed
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.UDP, :start, 1, _},
+                          {TestServer.UDP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "with `transport: :dtls` option when transport accept returns an error" do
@@ -343,7 +360,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), StartTransportAcceptErrorTest)
 
-      {io, _log} = with_log(fn -> assert_test_run_failure() end)
+      assert {{io, stacktrace}, _log} = with_log(fn -> assert_test_run_failure() end)
       assert_received {:failure, instance, start_stacktrace_entry, reason}
 
       assert {%RuntimeError{message: message}, [{TestServer.UDP.Server, :accept_loop, 2, _} | _]} =
@@ -352,16 +369,26 @@ defmodule TestServer.UDPTest do
       assert "expected listener to accept socket, got: " <> accept_reason = message
       assert accept_reason =~ ":badarg"
 
-      expected_message =
+      expected_error_message =
         """
         ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
         ** (RuntimeError) #{message}
         """
 
-      assert_test_failure_io io,
-                             ~r/\A#{Regex.escape(expected_message)}.*TestServer\.UDP\.Server\.accept_loop\/2/s,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      expected_trace = "TestServer.UDP.Server.accept_loop/2"
+
+      expected_message =
+        ~r/\A#{Regex.escape(expected_error_message)}.*#{Regex.escape(expected_trace)}/s
+
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.UDP, :start, 1, _},
+                          {TestServer.UDP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "when peer process exits" do
@@ -392,7 +419,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), StartPeerProcessCrashTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -401,8 +428,14 @@ defmodule TestServer.UDPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown: :killed
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.UDP, :start, 1, _},
+                          {TestServer.UDP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "with `transport: :dtls` option when peer process exits" do
@@ -434,7 +467,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), StartWithDTLSPeerProcessCrashTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -443,8 +476,14 @@ defmodule TestServer.UDPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown: :killed
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.UDP, :start, 1, _},
+                          {TestServer.UDP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
   end
 
@@ -836,28 +875,25 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), PeerNoDatagramReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:connection, connection_stacktrace_entry_1}
       assert_received {:connection, connection_stacktrace_entry_2}
 
-      {_io, [start, start_bang, operation, _caller]} =
-        assert_test_failure_io io,
-                               """
-                               ** (RuntimeError) expected all peers to be used before the test ended
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected all peers to be used before the test ended
 
-                                 #1: #{format_stacktrace_entry(connection_stacktrace_entry_1)}
-                                 #2: #{format_stacktrace_entry(connection_stacktrace_entry_2)}
-                               """,
-                               stacktrace: [
-                                 _start,
-                                 _start!,
-                                 _peer,
-                                 ^{:test, connection_stacktrace_entry_1}
-                               ]
+                               #1: #{format_stacktrace_entry(connection_stacktrace_entry_1)}
+                               #2: #{format_stacktrace_entry(connection_stacktrace_entry_2)}
+                             """
 
-      assert String.ends_with?(start, " TestServer.UDP.start/1")
-      assert String.ends_with?(start_bang, " TestServer.UDP.start!/1")
-      assert String.ends_with?(operation, " TestServer.UDP.peer/0")
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.UDP, :start, 1, _},
+                          {TestServer.UDP, :start!, 1, _},
+                          {TestServer.UDP, :peer, 0, _},
+                          ^connection_stacktrace_entry_1
+                        ]
     end
 
     test "when receiving an unexpected datagram" do
@@ -881,7 +917,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), PeerUnexpectedDatagramReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:data, data}
 
@@ -892,8 +928,14 @@ defmodule TestServer.UDPTest do
         The peer could not be assigned because there are no available peers.
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.UDP, :start, 1, _},
+                          {TestServer.UDP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert data == expected_message
     end
@@ -928,7 +970,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), PeerUnexpectedDatagramReceivedAfterUsedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
@@ -942,8 +984,14 @@ defmodule TestServer.UDPTest do
           #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.UDP, :start, 1, _},
+                          {TestServer.UDP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert data == expected_message
     end
@@ -1002,13 +1050,11 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), HandlePeerProcessCrashWithRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:data, data}
       assert_received {:to, to_stacktrace_entry}
-
-      assert_test_failure_io io, "** (RuntimeError) boom",
-        stacktrace: [^to_stacktrace_entry | _full_stacktrace]
-
+      assert_test_failure_io io, "** (RuntimeError) boom"
+      assert_stacktrace stacktrace, [^to_stacktrace_entry | _full_stacktrace]
       assert data == "** (RuntimeError) expected peer process to be alive"
     end
   end
@@ -1158,32 +1204,28 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), HandleNoDatagramReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry_1}
       assert_received {:handle, handle_stacktrace_entry_2}
 
-      {_io, [start, start_bang, peer, operation, _caller]} =
-        assert_test_failure_io io,
-                               """
-                               ** (RuntimeError) expected to receive a datagram before the test ended
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected to receive a datagram before the test ended
 
-                               The following handlers are active:
+                             The following handlers are active:
 
-                                 #1: #{format_stacktrace_entry(handle_stacktrace_entry_1)}
-                                 #2: #{format_stacktrace_entry(handle_stacktrace_entry_2)}
-                               """,
-                               stacktrace: [
-                                 _start,
-                                 _start!,
-                                 _peer,
-                                 _handle,
-                                 ^{:test, handle_stacktrace_entry_1}
-                               ]
+                               #1: #{format_stacktrace_entry(handle_stacktrace_entry_1)}
+                               #2: #{format_stacktrace_entry(handle_stacktrace_entry_2)}
+                             """
 
-      assert String.ends_with?(start, " TestServer.UDP.start/1")
-      assert String.ends_with?(start_bang, " TestServer.UDP.start!/1")
-      assert String.ends_with?(peer, " TestServer.UDP.peer/0")
-      assert String.ends_with?(operation, " TestServer.UDP.handle/1")
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.UDP, :start, 1, _},
+                          {TestServer.UDP, :start!, 1, _},
+                          {TestServer.UDP, :peer, 0, _},
+                          {TestServer.UDP, :handle, 1, _},
+                          ^handle_stacktrace_entry_1
+                        ]
     end
 
     test "when receiving unexpected datagram" do
@@ -1212,7 +1254,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), HandleUnexpectedDatagramReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:peer, peer_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1223,7 +1265,8 @@ defmodule TestServer.UDPTest do
         There are no active handlers.
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, peer_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^peer_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1252,7 +1295,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), HandleUnexpectedDatagramReceivedBeforeProcessedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1265,7 +1308,8 @@ defmodule TestServer.UDPTest do
           #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1294,7 +1338,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), HandleUnexpectedDatagramReceivedAfterProcessedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1307,7 +1351,8 @@ defmodule TestServer.UDPTest do
           #1: #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1361,13 +1406,14 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), HandleSSLErrorTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:peer, peer_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) expected UDP data, got SSL error: :error"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, peer_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^peer_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1397,15 +1443,14 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), HandleMatchFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:match, match_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) boom"
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^match_stacktrace_entry | _full_stacktrace]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^match_stacktrace_entry | _full_stacktrace]
       assert data == expected_message
     end
 
@@ -1450,21 +1495,15 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), HandleToFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:to, to_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) boom"
 
-      {_io, stacktrace} =
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^to_stacktrace_entry | _full_stacktrace]
-
-      assert Enum.any?(
-               stacktrace,
-               &String.ends_with?(&1, " TestServer.UDP.Instance.try_run_handler/4")
-             )
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^to_stacktrace_entry | _full_stacktrace]
+      assert Enum.any?(stacktrace, &match?({TestServer.UDP.Instance, :try_run_handler, 4, _}, &1))
       assert data == expected_message
     end
 
@@ -1491,7 +1530,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), HandleToInvalidResponseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1505,7 +1544,8 @@ defmodule TestServer.UDPTest do
           - {:ok, state}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1536,14 +1576,14 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), HandleToReplyResponseInvalidDataTest)
 
-      {io, log} = with_log(fn -> assert_test_run_failure() end)
-
+      assert {{io, stacktrace}, log} = with_log(fn -> assert_test_run_failure() end)
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) expected to send UDP data, got an error: :einval"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert log =~ "Bad value on output port 'udp_inet'"
       assert data == expected_message
     end
@@ -1741,15 +1781,14 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), SendToFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:to, to_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) boom"
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^to_stacktrace_entry | _full_stacktrace]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^to_stacktrace_entry | _full_stacktrace]
       assert data == expected_message
     end
 
@@ -1778,7 +1817,7 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), SendToInvalidResponseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:send, send_stacktrace_entry}
       assert_received {:data, data}
 
@@ -1792,7 +1831,8 @@ defmodule TestServer.UDPTest do
           - {:ok, state}
         """
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, send_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^send_stacktrace_entry]
       assert data == expected_message
     end
 
@@ -1825,14 +1865,14 @@ defmodule TestServer.UDPTest do
 
       Process.register(self(), SendToReplyResponseInvalidDataTest)
 
-      {io, log} = with_log(fn -> assert_test_run_failure() end)
-
+      assert {{io, stacktrace}, log} = with_log(fn -> assert_test_run_failure() end)
       assert_received {:send, send_stacktrace_entry}
       assert_received {:data, data}
 
       expected_message = "** (RuntimeError) expected to send UDP data, got an error: :einval"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, send_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^send_stacktrace_entry]
       assert log =~ "Bad value on output port 'udp_inet'"
       assert data == expected_message
     end

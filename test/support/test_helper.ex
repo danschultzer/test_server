@@ -3,15 +3,11 @@ defmodule TestServer.TestHelper do
 
   import ExUnit.Assertions
 
-  def format_stacktrace_entry({:test, entry}) do
-    format_stacktrace_entry(entry, "(test)")
-  end
-
-  def format_stacktrace_entry({module, name, arity, location}, suffix \\ nil) do
+  def format_stacktrace_entry({module, name, arity, location}) do
     file = Path.relative_to_cwd(location[:file])
     line = location[:line]
 
-    "#{Exception.format_file_line(file, line)} #{suffix || format_mfa(module, name, arity)}"
+    "#{Exception.format_file_line(file, line)} #{format_mfa(module, name, arity)}"
   end
 
   def format_mfa(module, name, arity), do: Exception.format_mfa(module, name, arity)
@@ -24,10 +20,15 @@ defmodule TestServer.TestHelper do
       fun = unquote(expression)
       info = Function.info(fun)
 
-      frame =
-        {info[:module], info[:name], info[:arity], [file: unquote(file), line: unquote(line)]}
-
-      {fun, frame}
+      {
+        fun,
+        {
+          info[:module],
+          info[:name],
+          info[:arity],
+          [file: unquote(file), line: unquote(line)]
+        }
+      }
     end
   end
 
@@ -35,10 +36,10 @@ defmodule TestServer.TestHelper do
     %{module: module, function: {name, arity}, file: file} = __CALLER__
     line = Keyword.fetch!(metadata, :line)
     file = file |> Path.relative_to_cwd() |> String.to_charlist()
-    frame = {module, name, arity, [file: file, line: line]}
+    entry = {module, name, arity, [file: file, line: line]}
 
     quote do
-      {unquote(call), unquote(Macro.escape(frame))}
+      {unquote(call), unquote(Macro.escape(entry))}
     end
   end
 
@@ -57,7 +58,7 @@ defmodule TestServer.TestHelper do
         {expected_message, options} ->
           {
             quote(do: expected_message = unquote(expected_message)),
-            quote(do: assert_exception_message(Exception.message(exception), expected_message)),
+            quote(do: assert_message(Exception.message(exception), expected_message)),
             options
           }
       end
@@ -65,40 +66,11 @@ defmodule TestServer.TestHelper do
     line = Keyword.fetch!(metadata, :line)
     file = __CALLER__.file |> Path.relative_to_cwd() |> String.to_charlist()
 
-    prepare_frame = fn
-      {:^, meta, [frame]}, bindings ->
-        expected = Macro.unique_var(:expected_frame, __MODULE__)
-
-        binding =
-          quote do
-            {module, function, arity, location} = unquote(frame)
-            unquote(expected) = {module, function, arity, Map.new(location)}
-          end
-
-        {{:^, meta, [expected]}, [binding | bindings]}
-
-      {:{}, meta, [module, function, arity, location]}, bindings when is_list(location) ->
-        {{:{}, meta, [module, function, arity, {:%{}, [], location}]}, bindings}
-
-      pattern, bindings ->
-        {pattern, bindings}
-    end
-
-    {expected_stacktrace, bindings} =
-      options
-      |> Keyword.get(:stacktrace, [:call])
-      |> Enum.map_reduce([], fn
-        {:|, meta, [head, tail]}, bindings ->
-          {head, bindings} = prepare_frame.(head, bindings)
-
-          {{:|, meta, [head, tail]}, bindings}
-
-        frame, bindings ->
-          prepare_frame.(frame, bindings)
-      end)
+    {expected_entries, bindings} =
+      prepare_stacktrace_pattern(Keyword.get(options, :stacktrace, [:call]))
 
     quote location: :keep do
-      unquote_splicing(Enum.reverse(bindings))
+      unquote_splicing(bindings)
 
       unquote(bind_message)
 
@@ -108,20 +80,20 @@ defmodule TestServer.TestHelper do
         exception in unquote(type) ->
           stacktrace = __STACKTRACE__
 
-          frames =
+          actual_entries =
             Enum.map(stacktrace, fn
-              {__MODULE__, function, arity, location} ->
+              {__MODULE__, _, _, location} = entry ->
                 case location[:file] == unquote(file) and location[:line] == unquote(line) do
                   true -> :call
-                  false -> {__MODULE__, function, arity, Map.new(location)}
+                  false -> unquote(__MODULE__).normalize_stacktrace_entry(entry)
                 end
 
-              {module, function, arity, location} ->
-                {module, function, arity, Map.new(location)}
+              entry ->
+                unquote(__MODULE__).normalize_stacktrace_entry(entry)
             end)
 
           unquote(assert_message)
-          assert unquote(expected_stacktrace) = frames
+          assert unquote(expected_entries) = actual_entries
 
           {exception, stacktrace}
 
@@ -135,18 +107,85 @@ defmodule TestServer.TestHelper do
     end
   end
 
-  def assert_exception_message(actual, %Regex{} = expected) do
+  def normalize_stacktrace_entry({module, function, arity, location}) do
+    location =
+      location
+      |> Map.new()
+      |> Map.delete(:error_info)
+
+    {module, function, arity, location}
+  end
+
+  defp prepare_stacktrace_pattern(entries) do
+    prepare_entry = fn
+      {operator, meta, [value]} = entry, bindings when operator in [:^, :@] ->
+        entry =
+          case operator do
+            :^ -> value
+            _ -> entry
+          end
+
+        expected = Macro.unique_var(:expected_entry, __MODULE__)
+
+        binding =
+          quote do
+            unquote(expected) = unquote(__MODULE__).normalize_stacktrace_entry(unquote(entry))
+          end
+
+        {{:^, meta, [expected]}, [binding | bindings]}
+
+      {:{}, meta, [module, function, arity, location]}, bindings when is_list(location) ->
+        {{:{}, meta, [module, function, arity, {:%{}, [], location}]}, bindings}
+
+      pattern, bindings ->
+        {pattern, bindings}
+    end
+
+    {entries, bindings} =
+      Enum.map_reduce(entries, [], fn
+        {:|, meta, [head, tail]}, bindings ->
+          {head, bindings} = prepare_entry.(head, bindings)
+
+          {{:|, meta, [head, tail]}, bindings}
+
+        entry, bindings ->
+          prepare_entry.(entry, bindings)
+      end)
+
+    {entries, Enum.reverse(bindings)}
+  end
+
+  def assert_message(actual, %Regex{} = expected) do
     assert actual =~ expected
   end
 
-  def assert_exception_message(actual, expected) when is_binary(expected) do
+  def assert_message(actual, expected) when is_binary(expected) do
     assert actual == expected
   end
 
   def assert_test_run_failure do
-    ExUnit.CaptureIO.capture_io(fn ->
-      assert %{total: 1, failures: 1} = ExUnit.run()
-    end)
+    config = ExUnit.configuration()
+    formatters = Keyword.fetch!(config, :formatters)
+    reply_to_ref = make_ref()
+    reply_to = {self(), reply_to_ref}
+
+    ExUnit.configure(
+      formatters: [TestServer.FailureFormatter | formatters],
+      test_server_failure_reply_to: reply_to
+    )
+
+    try do
+      io =
+        ExUnit.CaptureIO.capture_io(fn ->
+          assert %{total: 1, failures: 1} = ExUnit.run()
+        end)
+
+      assert_received {^reply_to_ref, [{_kind, _reason, stacktrace}]}
+
+      {io, stacktrace}
+    after
+      ExUnit.configure(formatters: formatters, test_server_failure_reply_to: nil)
+    end
   end
 
   def assert_test_run_success do
@@ -155,122 +194,54 @@ defmodule TestServer.TestHelper do
     end)
   end
 
-  defmacro assert_test_failure_io(io, expected_message, options \\ []) do
-    options = Keyword.validate!(options, [:stacktrace])
-    file = Path.relative_to_cwd(__CALLER__.file)
-    expected_stacktrace = Keyword.get(options, :stacktrace, quote(do: _))
-
-    prepare_entry = fn
-      {operator, meta, [value]} = entry, bindings when operator in [:^, :@] ->
-        expression = (operator == :^ && value) || entry
-        rendered = Macro.unique_var(:expected_entry, __MODULE__)
-
-        assignment =
-          quote do
-            unquote(rendered) = unquote(__MODULE__).format_stacktrace_entry(unquote(expression))
-          end
-
-        {{:^, meta, [rendered]}, [{assignment, rendered} | bindings]}
-
-      pattern, bindings ->
-        {pattern, bindings}
-    end
-
-    {expanded_expected_stacktrace, bindings} =
-      case expected_stacktrace do
-        patterns when is_list(patterns) ->
-          Enum.map_reduce(patterns, [], fn
-            {:|, meta, [head, tail]}, bindings ->
-              {head, bindings} = prepare_entry.(head, bindings)
-
-              {{:|, meta, [head, tail]}, bindings}
-
-            entry, bindings ->
-              prepare_entry.(entry, bindings)
-          end)
-
-        pattern ->
-          {pattern, []}
-      end
-
-    {assignments, rendered_pins} = bindings |> Enum.reverse() |> Enum.unzip()
+  defmacro assert_stacktrace(actual_stacktrace, expected_entries) do
+    {expected_entries, bindings} = prepare_stacktrace_pattern(expected_entries)
 
     quote location: :keep do
-      unquote_splicing(assignments)
+      unquote_splicing(bindings)
 
-      io = String.replace(unquote(io), ~r/\e\[[\d;]*m/, "")
-      expected_message = unquote(expected_message)
+      actual_entries =
+        Enum.map(unquote(actual_stacktrace), &unquote(__MODULE__).normalize_stacktrace_entry/1)
 
-      {actual_message, stacktrace} =
-        io
+      assert unquote(expected_entries) = actual_entries
+    end
+  end
+
+  defmacro assert_test_failure_io(io, expected_io) do
+    file = Path.relative_to_cwd(__CALLER__.file)
+
+    quote location: :keep do
+      actual_io =
+        unquote(io)
+        |> String.replace(~r/\e\[[\d;]*m/, "")
         |> String.split("\n")
         |> Enum.reduce_while(nil, fn
-          "  1) test" <> _, nil ->
-            {:cont, nil}
-
           "     #{unquote(file)}" <> _, nil ->
-            {:cont, {:io, ""}}
+            {:cont, ""}
 
           _line, nil ->
             {:cont, nil}
 
-          "     code:" <> _, {:io, io} ->
-            {:cont, {:io, io}}
+          "     code:" <> _, io ->
+            {:halt, io}
 
-          "     stacktrace:" <> _, {:io, io} ->
-            {:cont, {:stacktrace, io, []}}
+          "     stacktrace:" <> _, io ->
+            {:halt, io}
 
-          "Finished in" <> _, {:io, io} ->
-            {:halt, {io, nil}}
+          "Finished in" <> _, io ->
+            {:halt, io}
 
-          "       " <> trace, {:stacktrace, io, stacktrace} ->
-            {:cont, {:stacktrace, io, stacktrace ++ [trace]}}
+          "     " <> line, "" ->
+            {:cont, line}
 
-          "Finished in" <> _, {:stacktrace, io, stacktrace} ->
-            {:halt, {io, stacktrace}}
+          "     " <> line, io ->
+            {:cont, io <> "\n" <> line}
 
-          _line, {:stacktrace, io, stacktrace} ->
-            {:cont, {:stacktrace, io, stacktrace}}
-
-          "     " <> line, {:io, io} ->
-            line = (io == "" && line) || "\n#{line}"
-
-            {:cont, {:io, "#{io}#{line}"}}
-
-          "", {:io, io} ->
-            {:cont, {:io, "#{io}\n"}}
+          "", io ->
+            {:cont, io <> "\n"}
         end)
 
-      assert_exception_message(actual_message, expected_message)
-
-      case match?(unquote(expanded_expected_stacktrace), stacktrace) do
-        true ->
-          :ok
-
-        false ->
-          rendered_values =
-            Map.new(
-              Enum.zip(
-                unquote(Macro.escape(rendered_pins)),
-                [unquote_splicing(rendered_pins)]
-              )
-            )
-
-          expected_stacktrace =
-            unquote(Macro.escape(expanded_expected_stacktrace))
-            |> Macro.prewalk(fn
-              {:^, _, [variable]} = pin -> Map.get(rendered_values, variable, pin)
-              node -> node
-            end)
-
-          raise ExUnit.AssertionError,
-            message: "expected stacktrace to match IO",
-            left: expected_stacktrace,
-            right: stacktrace,
-            context: {:match, []}
-      end
-
-      {io, stacktrace}
+      assert_message(actual_io, unquote(expected_io))
     end
   end
 end

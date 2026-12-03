@@ -5,7 +5,7 @@
     assert_raise_at_call: 1,
     assert_raise_at_call: 2,
     assert_raise_at_call: 3,
-    assert_test_failure_io: 2,
-    assert_test_failure_io: 3
+    assert_stacktrace: 2,
+    assert_test_failure_io: 2
   ]
 ]

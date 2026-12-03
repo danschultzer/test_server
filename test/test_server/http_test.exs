@@ -258,7 +258,7 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), StartInstanceCrashTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
 
@@ -267,8 +267,14 @@ defmodule TestServer.HTTPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.HTTP, :start, 1, _},
+                          {TestServer.HTTP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
 
     test "when server exits" do
@@ -311,14 +317,14 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), StartServerCrashTest)
 
-      {io, _log} =
-        with_log(fn ->
-          assert io = assert_test_run_failure()
-          assert_received {:server, server_pid}
-          assert_httpd_process_removed(server_pid)
+      assert {{io, stacktrace}, _log} =
+               with_log(fn ->
+                 failure = assert_test_run_failure()
+                 assert_received {:server, server_pid}
+                 assert_httpd_process_removed(server_pid)
 
-          io
-        end)
+                 failure
+               end)
 
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
@@ -328,8 +334,14 @@ defmodule TestServer.HTTPTest do
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                              shutdown: :killed
-                             """,
-                             stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+                             """
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.HTTP, :start, 1, _},
+                          {TestServer.HTTP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
     end
   end
 
@@ -787,19 +799,18 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), PlugFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:plug, plug_stacktrace_entry}
       assert_received {:response, response}
 
       expected_message = "** (RuntimeError) boom"
 
-      {_io, stacktrace} =
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^plug_stacktrace_entry | _full_stacktrace]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^plug_stacktrace_entry | _full_stacktrace]
 
       assert Enum.any?(
                stacktrace,
-               &String.ends_with?(&1, " TestServer.HTTP.Instance.try_run_plug_handler/3")
+               &match?({TestServer.HTTP.Instance, :try_run_plug_handler, 3, _}, &1)
              )
 
       assert response.body == expected_message
@@ -828,13 +839,14 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), PlugFunctionInvalidResultTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:plug, plug_stacktrace_entry}
       assert_received {:response, response}
 
       expected_message = "** (RuntimeError) expected %Plug.Conn{}, got: :invalid"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, plug_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^plug_stacktrace_entry]
       assert response.body == expected_message
     end
 
@@ -861,14 +873,15 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), PlugFunctionHaltedConnTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:plug, plug_stacktrace_entry}
       assert_received {:response, response}
 
       expected_message =
         "** (RuntimeError) expected %Plug.Conn{halted: false}, got: %Plug.Conn{halted: true}"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, plug_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^plug_stacktrace_entry]
       assert response.body == expected_message
     end
   end
@@ -993,33 +1006,30 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandleNoRequestReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry_1}
       assert_received {:handle, handle_stacktrace_entry_2}
 
-      {_io, [start, start!, handle, _caller]} =
-        assert_test_failure_io io,
-                               """
-                               ** (RuntimeError) expected to receive a request before the test ended
+      assert_test_failure_io io,
+                             """
+                             ** (RuntimeError) expected to receive a request before the test ended
 
-                               The following handlers are active:
+                             The following handlers are active:
 
-                                 #1: any method at any path
-                                     #{format_stacktrace_entry(handle_stacktrace_entry_1)}
+                               #1: any method at any path
+                                   #{format_stacktrace_entry(handle_stacktrace_entry_1)}
 
-                                 #2: any method at any path
-                                     #{format_stacktrace_entry(handle_stacktrace_entry_2)}
-                               """,
-                               stacktrace: [
-                                 _start,
-                                 _start!,
-                                 _handle,
-                                 ^{:test, handle_stacktrace_entry_1}
-                               ]
+                               #2: any method at any path
+                                   #{format_stacktrace_entry(handle_stacktrace_entry_2)}
+                             """
 
-      assert String.ends_with?(start, " TestServer.HTTP.start/1")
-      assert String.ends_with?(start!, " TestServer.HTTP.start!/1")
-      assert String.ends_with?(handle, " TestServer.HTTP.handle/1")
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.HTTP, :start, 1, _},
+                          {TestServer.HTTP, :start!, 1, _},
+                          {TestServer.HTTP, :handle, 1, _},
+                          ^handle_stacktrace_entry_1
+                        ]
     end
 
     test "when receiving unexpected request" do
@@ -1051,7 +1061,7 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandleUnexpectedRequestReceivedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:response, response}
 
@@ -1065,8 +1075,14 @@ defmodule TestServer.HTTPTest do
         Body params: %{"b" => "2"}
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.HTTP, :start, 1, _},
+                          {TestServer.HTTP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert response.body == expected_message
     end
@@ -1098,7 +1114,7 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandleUnexpectedRequestReceivedBeforeProcessedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:response, response}
@@ -1113,8 +1129,14 @@ defmodule TestServer.HTTPTest do
               #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.HTTP, :start, 1, _},
+                          {TestServer.HTTP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert response.body == expected_message
     end
@@ -1147,7 +1169,7 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandleUnexpectedRequestReceivedAfterProcessedTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:response, response}
@@ -1162,8 +1184,14 @@ defmodule TestServer.HTTPTest do
               #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.HTTP, :start, 1, _},
+                          {TestServer.HTTP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert response.body == expected_message
     end
@@ -1195,7 +1223,7 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandlePathArgumentMismatchTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:response, response}
@@ -1210,8 +1238,14 @@ defmodule TestServer.HTTPTest do
               #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.HTTP, :start, 1, _},
+                          {TestServer.HTTP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert response.body == expected_message
     end
@@ -1243,7 +1277,7 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandlePathOptionMismatchTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:response, response}
@@ -1258,8 +1292,14 @@ defmodule TestServer.HTTPTest do
               #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.HTTP, :start, 1, _},
+                          {TestServer.HTTP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert response.body == expected_message
     end
@@ -1291,7 +1331,7 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandleMethodMismatchTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:response, response}
@@ -1306,8 +1346,14 @@ defmodule TestServer.HTTPTest do
               #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.HTTP, :start, 1, _},
+                          {TestServer.HTTP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert response.body == expected_message
     end
@@ -1339,7 +1385,7 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandleMethodEmptyTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:start, start_stacktrace_entry}
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:response, response}
@@ -1354,8 +1400,14 @@ defmodule TestServer.HTTPTest do
               #{format_stacktrace_entry(handle_stacktrace_entry)}
         """
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [_start, _start!, ^{:test, start_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+
+      assert_stacktrace stacktrace,
+                        [
+                          {TestServer.HTTP, :start, 1, _},
+                          {TestServer.HTTP, :start!, 1, _},
+                          ^start_stacktrace_entry
+                        ]
 
       assert response.body == expected_message
     end
@@ -1445,15 +1497,14 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandleMatchFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, match_stacktrace_entry}
       assert_received {:response, response}
 
       expected_message = "** (RuntimeError) boom"
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^match_stacktrace_entry | _full_stacktrace]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^match_stacktrace_entry | _full_stacktrace]
       assert response.body == expected_message
     end
 
@@ -1528,15 +1579,14 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandleToFunctionRaiseTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:to, to_stacktrace_entry}
       assert_received {:response, response}
 
       expected_message = "** (RuntimeError) boom"
 
-      assert_test_failure_io io, expected_message,
-        stacktrace: [^to_stacktrace_entry | _full_stacktrace]
-
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^to_stacktrace_entry | _full_stacktrace]
       assert response.body == expected_message
     end
 
@@ -1563,13 +1613,14 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandleToFunctionInvalidResultTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:response, response}
 
       expected_message = "** (RuntimeError) expected %Plug.Conn{}, got: :invalid"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert response.body == expected_message
     end
 
@@ -1594,14 +1645,15 @@ defmodule TestServer.HTTPTest do
 
       Process.register(self(), HandleToFunctionHaltedConnTest)
 
-      assert io = assert_test_run_failure()
+      assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:handle, handle_stacktrace_entry}
       assert_received {:response, response}
 
       expected_message =
         "** (RuntimeError) expected %Plug.Conn{halted: false}, got: %Plug.Conn{halted: true}"
 
-      assert_test_failure_io io, expected_message, stacktrace: [^{:test, handle_stacktrace_entry}]
+      assert_test_failure_io io, expected_message
+      assert_stacktrace stacktrace, [^handle_stacktrace_entry]
       assert response.body == expected_message
     end
 
@@ -1821,7 +1873,7 @@ defmodule TestServer.HTTPTest do
 
         Process.register(self(), WebsocketNoRequestTest)
 
-        assert io = assert_test_run_failure()
+        assert {io, stacktrace} = assert_test_run_failure()
         assert_received {:websocket, websocket_stacktrace_entry}
 
         assert_test_failure_io io,
@@ -1832,13 +1884,15 @@ defmodule TestServer.HTTPTest do
 
                                  #1: any method at any path
                                      #{format_stacktrace_entry(websocket_stacktrace_entry)}
-                               """,
-                               stacktrace: [
-                                 _start,
-                                 _start!,
-                                 _websocket,
-                                 ^{:test, websocket_stacktrace_entry}
-                               ]
+                               """
+
+        assert_stacktrace stacktrace,
+                          [
+                            {TestServer.HTTP, :start, 1, _},
+                            {TestServer.HTTP, :start!, 1, _},
+                            {TestServer.HTTP, :websocket, 1, _},
+                            ^websocket_stacktrace_entry
+                          ]
       end
     end
 
@@ -1938,7 +1992,7 @@ defmodule TestServer.HTTPTest do
 
         Process.register(self(), WebSocketHandleNoFrameReceivedTest)
 
-        assert io = assert_test_run_failure()
+        assert {io, stacktrace} = assert_test_run_failure()
         assert_received {:websocket, websocket_stacktrace_entry}
         assert_received {:websocket_handle, websocket_handle_stacktrace_entry_1}
         assert_received {:websocket_handle, websocket_handle_stacktrace_entry_2}
@@ -1951,13 +2005,15 @@ defmodule TestServer.HTTPTest do
 
                                  #1: #{format_stacktrace_entry(websocket_handle_stacktrace_entry_1)}
                                  #2: #{format_stacktrace_entry(websocket_handle_stacktrace_entry_2)}
-                               """,
-                               stacktrace: [
-                                 _start,
-                                 _start!,
-                                 _websocket,
-                                 ^{:test, websocket_stacktrace_entry}
-                               ]
+                               """
+
+        assert_stacktrace stacktrace,
+                          [
+                            {TestServer.HTTP, :start, 1, _},
+                            {TestServer.HTTP, :start!, 1, _},
+                            {TestServer.HTTP, :websocket, 1, _},
+                            ^websocket_stacktrace_entry
+                          ]
       end
 
       test "when receiving unexpected frame" do
@@ -1986,7 +2042,7 @@ defmodule TestServer.HTTPTest do
 
         Process.register(self(), WebSocketHandleUnexpectedFrameReceivedTest)
 
-        assert io = assert_test_run_failure()
+        assert {io, stacktrace} = assert_test_run_failure()
         assert_received {:websocket, websocket_stacktrace_entry}
         assert_received {:frame, {:text, frame}}
 
@@ -1997,9 +2053,8 @@ defmodule TestServer.HTTPTest do
           There are no active websocket handlers.
           """
 
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^{:test, websocket_stacktrace_entry}]
-
+        assert_test_failure_io io, expected_message
+        assert_stacktrace stacktrace, [^websocket_stacktrace_entry]
         assert frame == expected_message
       end
 
@@ -2036,7 +2091,7 @@ defmodule TestServer.HTTPTest do
 
         Process.register(self(), WebSocketHandleUnexpectedFrameReceivedBeforeProcessedTest)
 
-        assert io = assert_test_run_failure()
+        assert {io, stacktrace} = assert_test_run_failure()
         assert_received {:websocket, websocket_stacktrace_entry}
         assert_received {:websocket_handle, websocket_handle_stacktrace_entry}
         assert_received {:frame, {:text, frame}}
@@ -2050,9 +2105,8 @@ defmodule TestServer.HTTPTest do
             #1: #{format_stacktrace_entry(websocket_handle_stacktrace_entry)}
           """
 
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^{:test, websocket_stacktrace_entry}]
-
+        assert_test_failure_io io, expected_message
+        assert_stacktrace stacktrace, [^websocket_stacktrace_entry]
         assert frame == expected_message
       end
 
@@ -2087,7 +2141,7 @@ defmodule TestServer.HTTPTest do
 
         Process.register(self(), WebSocketHandleUnexpectedFrameReceivedAfterProcessedTest)
 
-        assert io = assert_test_run_failure()
+        assert {io, stacktrace} = assert_test_run_failure()
         assert_received {:websocket, websocket_stacktrace_entry}
         assert_received {:websocket_handle, websocket_handle_stacktrace_entry}
         assert_received {:frame, {:text, frame}}
@@ -2101,9 +2155,8 @@ defmodule TestServer.HTTPTest do
             #1: #{format_stacktrace_entry(websocket_handle_stacktrace_entry)}
           """
 
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^{:test, websocket_stacktrace_entry}]
-
+        assert_test_failure_io io, expected_message
+        assert_stacktrace stacktrace, [^websocket_stacktrace_entry]
         assert frame == expected_message
       end
 
@@ -2144,15 +2197,14 @@ defmodule TestServer.HTTPTest do
 
         Process.register(self(), WebSocketHandleMatchFunctionRaiseTest)
 
-        assert io = assert_test_run_failure()
+        assert {io, stacktrace} = assert_test_run_failure()
         assert_received {:match, match_stacktrace_entry}
         assert_received {:frame, {:text, frame}}
 
         expected_message = "** (RuntimeError) boom"
 
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^match_stacktrace_entry | _full_stacktrace]
-
+        assert_test_failure_io io, expected_message
+        assert_stacktrace stacktrace, [^match_stacktrace_entry | _full_stacktrace]
         assert frame == expected_message
       end
 
@@ -2200,15 +2252,14 @@ defmodule TestServer.HTTPTest do
 
         Process.register(self(), WebSocketHandleToFunctionRaiseTest)
 
-        assert io = assert_test_run_failure()
+        assert {io, stacktrace} = assert_test_run_failure()
         assert_received {:to, to_stacktrace_entry}
         assert_received {:frame, {:text, frame}}
 
         expected_message = "** (RuntimeError) boom"
 
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^to_stacktrace_entry | _full_stacktrace]
-
+        assert_test_failure_io io, expected_message
+        assert_stacktrace stacktrace, [^to_stacktrace_entry | _full_stacktrace]
         assert frame == expected_message
       end
 
@@ -2238,7 +2289,7 @@ defmodule TestServer.HTTPTest do
 
         Process.register(self(), WebSocketHandleToFunctionInvalidResponseTest)
 
-        assert io = assert_test_run_failure()
+        assert {io, stacktrace} = assert_test_run_failure()
         assert_received {:websocket_handle, websocket_handle_stacktrace_entry}
         assert_received {:frame, {:text, frame}}
 
@@ -2253,9 +2304,8 @@ defmodule TestServer.HTTPTest do
             - {:ok, state}
           """
 
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^{:test, websocket_handle_stacktrace_entry}]
-
+        assert_test_failure_io io, expected_message
+        assert_stacktrace stacktrace, [^websocket_handle_stacktrace_entry]
         assert frame == expected_message
       end
 
@@ -2392,15 +2442,14 @@ defmodule TestServer.HTTPTest do
 
         Process.register(self(), WebSocketSendToFunctionRaiseTest)
 
-        assert io = assert_test_run_failure()
+        assert {io, stacktrace} = assert_test_run_failure()
         assert_received {:to, to_stacktrace_entry}
         assert_received {:frame, {:text, message}}
 
         expected_message = "** (RuntimeError) boom"
 
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^to_stacktrace_entry | _full_stacktrace]
-
+        assert_test_failure_io io, expected_message
+        assert_stacktrace stacktrace, [^to_stacktrace_entry | _full_stacktrace]
         assert message == expected_message
       end
 
@@ -2428,7 +2477,7 @@ defmodule TestServer.HTTPTest do
 
         Process.register(self(), WebSocketSendToInvalidResponseTest)
 
-        assert io = assert_test_run_failure()
+        assert {io, stacktrace} = assert_test_run_failure()
         assert_received {:websocket_send, websocket_send_stacktrace_entry}
         assert_received {:frame, {:text, frame}}
 
@@ -2443,9 +2492,8 @@ defmodule TestServer.HTTPTest do
             - {:ok, state}
           """
 
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^{:test, websocket_send_stacktrace_entry}]
-
+        assert_test_failure_io io, expected_message
+        assert_stacktrace stacktrace, [^websocket_send_stacktrace_entry]
         assert frame == expected_message
       end
 
@@ -2475,7 +2523,7 @@ defmodule TestServer.HTTPTest do
 
         Process.register(self(), WebSocketSendToInvalidFrameTest)
 
-        assert io = assert_test_run_failure()
+        assert {io, stacktrace} = assert_test_run_failure()
         assert_received {:frame, {:text, frame}}
         assert_received {:websocket_send, websocket_send_stacktrace_entry}
 
@@ -2490,9 +2538,8 @@ defmodule TestServer.HTTPTest do
             - {:ok, state}
           """
 
-        assert_test_failure_io io, expected_message,
-          stacktrace: [^{:test, websocket_send_stacktrace_entry}]
-
+        assert_test_failure_io io, expected_message
+        assert_stacktrace stacktrace, [^websocket_send_stacktrace_entry]
         assert frame == expected_message
       end
 

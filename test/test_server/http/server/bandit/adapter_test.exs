@@ -55,8 +55,7 @@ defmodule TestServer.HTTP.Server.Bandit.AdapterTest do
 
     Process.register(self(), PlugProcessCrashTest)
 
-    {io, log} = with_log(fn -> assert_test_run_failure() end)
-
+    assert {{io, stacktrace}, log} = with_log(fn -> assert_test_run_failure() end)
     assert_received {:instance, {TestServer.HTTP, instance_pid} = instance}
     assert_received {:start, start_stacktrace_entry}
 
@@ -65,8 +64,9 @@ defmodule TestServer.HTTP.Server.Bandit.AdapterTest do
                            ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
                            {:plug, :noproc}
-                           """,
-                           stacktrace: [_start, ^{:test, start_stacktrace_entry}]
+                           """
+
+    assert_stacktrace stacktrace, [{TestServer.HTTP, :start, 1, _}, ^start_stacktrace_entry]
 
     assert log =~ """
            GenServer #{inspect(instance_pid)} terminating

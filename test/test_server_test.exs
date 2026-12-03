@@ -97,6 +97,62 @@ defmodule TestServerTest do
   @dummy_stacktrace_entry {__MODULE__, :func, 1, [file: @stacktrace_file, line: 1]}
 
   describe "start_instance/4" do
+    test "with concurrent async tests", %{test: test_name} do
+      Process.register(self(), test_name)
+
+      for name <- [StartInstanceAsyncOneTest, StartInstanceAsyncTwoTest] do
+        defmodule Module.concat(__MODULE__, name) do
+          use ExUnit.Case, async: true
+
+          @test_name test_name
+
+          test "uses its own current instance" do
+            instance = FakeProtocol.start!()
+            send(@test_name, {:ready, self(), instance})
+            assert_receive :continue, 1_000
+
+            assert TestServer.fetch_protocol_instance!(FakeProtocol, {:stop, 1}, []) == instance
+            send(@test_name, {:done, self()})
+            assert_receive :stop
+          end
+        end
+      end
+
+      config = ExUnit.configuration()
+
+      ExUnit.CaptureIO.capture_io(fn ->
+        try do
+          ExUnit.configure(
+            max_cases: 2,
+            trace: false,
+            repeat_until_failure: 0,
+            include: [],
+            exclude: [],
+            only_test_ids: nil
+          )
+
+          run = ExUnit.async_run()
+
+          try do
+            assert_receive {:ready, first, first_instance}, 1_000
+            assert_receive {:ready, second, second_instance}, 1_000
+            refute first_instance == second_instance
+
+            send(first, :continue)
+            send(second, :continue)
+            assert_receive {:done, ^first}
+            assert_receive {:done, ^second}
+            send(first, :stop)
+            send(second, :stop)
+          after
+            assert %{total: 2, failures: 0} = ExUnit.await_run(run)
+          end
+        after
+          ExUnit.configure(config)
+        end
+      end)
+    end
+
     test "when not called from a test process" do
       task =
         Task.async(fn ->

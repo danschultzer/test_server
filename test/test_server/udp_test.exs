@@ -164,24 +164,25 @@ defmodule TestServer.UDPTest do
 
         test "succeeds" do
           instance = TestServer.UDP.start!()
+          {TestServer.UDP, instance_pid} = instance
           options = TestServer.UDP.Instance.options(instance)
           receiver_pid = Keyword.fetch!(options, :receiver)
-          {_host, port} = TestServer.UDP.address(instance)
+          listener_socket = Keyword.fetch!(options, :listener)
 
-          assert {:error, :eaddrinuse} = :gen_udp.open(port, [])
+          assert {:ok, {ip, port}} = :inet.sockname(listener_socket)
+          assert {:error, :eaddrinuse} = :gen_udp.open(port, ip: ip)
 
-          send(__MODULE__, {:server, receiver_pid, port})
+          send(__MODULE__, {:server, instance_pid, receiver_pid, listener_socket})
         end
       end
 
       Process.register(self(), StartEndTest)
 
       assert_test_run_success()
-      assert_received {:server, receiver_pid, port}
-      assert monitor = Process.monitor(receiver_pid)
-      assert_receive {:DOWN, ^monitor, :process, ^receiver_pid, _reason}
-      assert {:ok, socket} = :gen_udp.open(port, [])
-      assert :ok = :gen_udp.close(socket)
+      assert_received {:server, instance_pid, receiver_pid, listener_socket}
+      refute Process.alive?(instance_pid)
+      refute Process.alive?(receiver_pid)
+      assert {:error, _reason} = :inet.sockname(listener_socket)
     end
 
     test "when instance exits" do

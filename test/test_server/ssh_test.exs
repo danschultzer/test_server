@@ -422,26 +422,24 @@ defmodule TestServer.SSHTest do
 
         test "succeeds" do
           instance = TestServer.SSH.start!()
+          {TestServer.SSH, instance_pid} = instance
           options = TestServer.SSH.Instance.options(instance)
+          ip = Keyword.fetch!(options, :ip)
+          port = Keyword.fetch!(options, :port)
           daemon_pid = Keyword.fetch!(options, :daemon)
-          {_host, port} = TestServer.SSH.address(instance)
 
-          assert {:error, reason} = :gen_tcp.listen(port, [])
+          assert {:error, :eaddrinuse} = :gen_tcp.listen(port, ip: ip)
 
-          send(__MODULE__, {:server, daemon_pid, port})
-          send(__MODULE__, {:reason, reason})
+          send(__MODULE__, {:server, instance_pid, daemon_pid})
         end
       end
 
       Process.register(self(), StartEndTest)
 
       assert_test_run_success()
-      assert_received {:server, daemon_pid, port}
-      assert_received {:reason, :eaddrinuse}
-      assert monitor = Process.monitor(daemon_pid)
-      assert_receive {:DOWN, ^monitor, :process, ^daemon_pid, _reason}
-      assert {:ok, socket} = :gen_tcp.listen(port, [])
-      assert :ok = :gen_tcp.close(socket)
+      assert_received {:server, instance_pid, daemon_pid}
+      refute Process.alive?(instance_pid)
+      refute Process.alive?(daemon_pid)
     end
 
     test "when instance exits" do

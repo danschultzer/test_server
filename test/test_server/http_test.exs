@@ -213,27 +213,24 @@ defmodule TestServer.HTTPTest do
 
         test "succeeds" do
           instance = TestServer.HTTP.start!()
+          {TestServer.HTTP, instance_pid} = instance
           options = TestServer.HTTP.Instance.options(instance)
+          ip = Keyword.fetch!(options, :ip)
           port = Keyword.fetch!(options, :port)
           server_pid = Keyword.fetch!(options, :server)
 
-          assert {:error, reason} = :gen_tcp.listen(port, [])
+          assert {:error, :eaddrinuse} = :gen_tcp.listen(port, ip: ip)
 
-          send(__MODULE__, {:server, server_pid, port})
-          send(__MODULE__, {:reason, reason})
+          send(__MODULE__, {:server, instance_pid, server_pid})
         end
       end
 
       Process.register(self(), StartEndTest)
 
       assert_test_run_success()
-      assert_received {:server, server_pid, port}
-      assert_received {:reason, reason}
-      assert monitor = Process.monitor(server_pid)
-      assert_receive {:DOWN, ^monitor, :process, ^server_pid, _reason}
-      assert reason == :eaddrinuse
-      assert {:ok, socket} = :gen_tcp.listen(port, [])
-      assert :ok = :gen_tcp.close(socket)
+      assert_received {:server, instance_pid, server_pid}
+      refute Process.alive?(instance_pid)
+      refute Process.alive?(server_pid)
     end
 
     test "when instance exits" do

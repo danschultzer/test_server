@@ -173,24 +173,25 @@ defmodule TestServer.TCPTest do
 
         test "succeeds" do
           instance = TestServer.TCP.start!()
+          {TestServer.TCP, instance_pid} = instance
           options = TestServer.TCP.Instance.options(instance)
           acceptor_pid = Keyword.fetch!(options, :acceptor)
-          {_host, port} = TestServer.TCP.address(instance)
+          listener_socket = Keyword.fetch!(options, :listener)
 
-          assert {:error, :eaddrinuse} = :gen_tcp.listen(port, [])
+          assert {:ok, {ip, port}} = :inet.sockname(listener_socket)
+          assert {:error, :eaddrinuse} = :gen_tcp.listen(port, ip: ip)
 
-          send(__MODULE__, {:server, acceptor_pid, port})
+          send(__MODULE__, {:server, instance_pid, acceptor_pid, listener_socket})
         end
       end
 
       Process.register(self(), StartEndTest)
 
       assert_test_run_success()
-      assert_received {:server, acceptor_pid, port}
-      assert monitor = Process.monitor(acceptor_pid)
-      assert_receive {:DOWN, ^monitor, :process, ^acceptor_pid, _reason}
-      assert {:ok, socket} = :gen_tcp.listen(port, [])
-      assert :ok = :gen_tcp.close(socket)
+      assert_received {:server, instance_pid, acceptor_pid, listener_socket}
+      refute Process.alive?(instance_pid)
+      refute Process.alive?(acceptor_pid)
+      assert {:error, _reason} = :inet.sockname(listener_socket)
     end
 
     test "when instance exits" do

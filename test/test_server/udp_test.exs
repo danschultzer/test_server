@@ -1691,6 +1691,8 @@ defmodule TestServer.UDPTest do
       peer = TestServer.UDP.peer()
 
       assert {:ok, socket} = DTLSClient.connect(TestServer.UDP.address(), tls_options())
+      assert TestServer.UDP.send(peer) == :ok
+      assert DTLSClient.receive_data(socket) == {:ok, "ping"}
       assert [%{owner: owner_pid}] = TestServer.UDP.Instance.peers(instance)
       monitor = Process.monitor(owner_pid)
       assert DTLSClient.close(socket) == :ok

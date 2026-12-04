@@ -199,9 +199,15 @@ defmodule TestServer.HTTP.Server.Httpd do
 
   defp scheme_ssl_cert(data) do
     case httpd(data, :socket_type) do
-      :ip_comm -> :http
-      {:ip_comm, _options} -> :http
-      {:ssl, options} -> {:https, Keyword.get(options, :cert)}
+      :ip_comm ->
+        :http
+
+      {:ip_comm, _options} ->
+        :http
+
+      # Before OTP 26 :essl type is used
+      {socket_type, options} when socket_type in ~w(ssl essl)a ->
+        {:https, Keyword.get(options, :cert)}
     end
   end
 

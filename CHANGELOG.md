@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.1 (TBA)
+
+### Fixed
+
+- Fixed an issue where `TestServer.HTTP.Server.Httpd` raised an exception for HTTPS requests on OTP 25
+
 ## v1.0.0 (2026-12-03)
 
 *This release contains breaking changes.*

@@ -2,7 +2,7 @@ defmodule TestServer.MixProject do
   use Mix.Project
 
   @source_url "https://github.com/danschultzer/test_server"
-  @version "0.1.22"
+  @version "1.0.0"
 
   def project do
     [

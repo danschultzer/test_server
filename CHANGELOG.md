@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.0.0 (2026-12-03)
 
 *This release contains breaking changes.*
 
@@ -43,8 +43,3 @@ Requires Elixir 1.15 or higher.
 - Fixed `:length` option support for request body reads in `TestServer.HTTP.Server.Httpd`
 - Fixed `Bandit` server adapter timeout when discarding an updated conn
 - Fixed bug where the servers of `TestServer.HTTP.Server.Httpd`, `TestServer.HTTP.Server.Plug.Cowboy`, and `TestServer.SSH.Server` could outlive crashed test server instances
-
-## v0.1
-
-The changelog for v0.1 releases can be found in
-[the v0.1.22 release](https://github.com/danschultzer/test_server/blob/v0.1.22/CHANGELOG.md).

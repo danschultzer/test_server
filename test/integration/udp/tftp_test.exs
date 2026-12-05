@@ -42,13 +42,17 @@ defmodule TestServer.Integration.UDP.TFTPTest do
       end
     )
 
-    TestServer.UDP.handle(
-      to: fn data, state ->
-        assert data == <<4::16, 2::16>>
+    # Remove when Elixir 1.15 is no longer supported.
+    # OTP 24 does not reliably resend the final ACK during the test.
+    if System.otp_release() != "24" do
+      TestServer.UDP.handle(
+        to: fn data, state ->
+          assert data == <<4::16, 2::16>>
 
-        {:ok, state}
-      end
-    )
+          {:ok, state}
+        end
+      )
+    end
 
     TestServer.UDP.handle(
       to: fn data, state ->

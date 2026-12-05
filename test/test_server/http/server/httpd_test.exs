@@ -181,7 +181,7 @@ defmodule TestServer.HTTP.Server.HttpdTest do
       assert {:ok, {200, _headers, "OK"}} = http_request(:get, url)
     end
 
-    @tag http_server_options: [socket_type: {:ip_comm, [protocol: :tcp]}]
+    @tag http_server_options: [socket_type: {:ip_comm, [nodelay: true]}]
     test "with `socket_type: {:ip_comm, options}`" do
       url = TestServer.HTTP.url()
 

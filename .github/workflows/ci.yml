@@ -52,7 +52,10 @@ jobs:
             elixir: "1.20"
           - otp: "27"
             elixir: "1.15"
-    runs-on: ubuntu-latest
+          - otp: "24"
+            elixir: "1.15"
+            os-otp-24: ubuntu-24.04
+    runs-on: ${{ matrix.version.os-otp-24 || 'ubuntu-latest' }}
     name: OTP ${{matrix.version.otp}} / Elixir ${{matrix.version.elixir}} / ${{matrix.http_server}}
     env:
       MIX_ENV: test
@@ -65,6 +68,14 @@ jobs:
         with:
           otp-version: ${{matrix.version.otp}}
           elixir-version: ${{matrix.version.elixir}}
+      - name: Use OTP 24-compatible dependencies
+        if: matrix.version.otp == '24'
+        run: |
+          grep -qE '^[[:space:]]*\{:plug_cowboy,' mix.exs
+          sed -i -E 's/^([[:space:]]*)(\{:plug_cowboy,.*)$/\1\2\n\1{:cowboy, "~> 2.18.0"},\n\1{:cowlib, "~> 2.19.0"},\n\1{:ranch, "~> 2.2.0"},/' mix.exs
+          # Finch 0.22+ uses an OTP 25 ETS option
+          sed -i -E 's/^([[:space:]]*)\{:finch,.*/\1{:finch, "~> 0.21.0", only: :test},/' mix.exs
+          mix deps.unlock cowboy cowlib ranch finch
       - run: mix deps.get
       - run: mix compile --warnings-as-errors
       - run: mix test

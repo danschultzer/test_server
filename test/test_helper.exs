@@ -1,5 +1,10 @@
 ExUnit.start()
 
+# Remove when Elixir 1.15 is no longer supported.
+if System.otp_release() == "24" do
+  ExUnit.configure(exclude: [{:skip_on_otp_24, true} | ExUnit.configuration()[:exclude]])
+end
+
 http_server = System.get_env("HTTP_SERVER", "Bandit")
 
 # This ensures that `Bandit.Clock` has started and prevents

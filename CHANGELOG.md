@@ -4,7 +4,9 @@
 
 ### Fixed
 
-- Fixed an issue where `TestServer.HTTP.Server.Httpd` raised an exception for HTTPS requests on OTP 25
+- Fixed an exception when `TestServer.HTTP.Server.Httpd` processes HTTPS requests on OTP 24 and 25
+- Fixed an exception when `TestServer.SSH` fingerprints Ed25519 or Ed448 host keys on OTP 24
+- Fixed `TestServer.SSH` startup with configured authentication on OTP 24
 
 ## v1.0.0 (2026-12-03)
 

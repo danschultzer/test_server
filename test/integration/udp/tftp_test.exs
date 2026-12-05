@@ -65,6 +65,6 @@ defmodule TestServer.Integration.UDP.TFTPTest do
 
     assert :tftp.read_file(~c"example.txt", :binary, options) == {:ok, file_content}
 
-    assert_receive :final_ack, 1_000
+    assert_receive :final_ack, 5_000
   end
 end

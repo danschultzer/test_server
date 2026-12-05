@@ -317,6 +317,10 @@ defmodule TestServer.UDPTest do
                         ]
     end
 
+    # Remove tag when Elixir 1.15 is no longer supported.
+    # OTP 24 DTLS listener does not use receiver_spawn_opts.
+    @tag :skip_on_otp_24
+
     test "with `transport: :dtls` option when transport accept returns an error" do
       defmodule StartTransportAcceptErrorTest do
         use ExUnit.Case

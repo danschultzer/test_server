@@ -86,10 +86,14 @@ defmodule TestServer.HTTP.Server.Httpd do
     end
   end
 
+  # Remove when Elixir 1.15 is no longer supported.
+  # OTP 24 requires `:essl` socket type, OTP 25 swaps `:ssl` to `:essl` when starting httpd.
+  @ssl_socket_type (System.otp_release() == "24" && :essl) || :ssl
+
   defp put_tls_options(httpd_options, :http, _tls_options), do: httpd_options
 
   defp put_tls_options(httpd_options, :https, tls_options) do
-    Keyword.put(httpd_options, :socket_type, {:ssl, tls_options})
+    Keyword.put(httpd_options, :socket_type, {@ssl_socket_type, tls_options})
   end
 
   @impl TestServer.HTTP.Server
@@ -197,6 +201,10 @@ defmodule TestServer.HTTP.Server.Httpd do
     end
   end
 
+  # Remove when Elixir 1.15 is no longer supported.
+  # OTP 24 and 25 can report `:essl` in request data.
+  @ssl_socket_types (System.otp_release() in ~w(24 25) && ~w(ssl essl)a) || ~w(ssl)a
+
   defp scheme_ssl_cert(data) do
     case httpd(data, :socket_type) do
       :ip_comm ->
@@ -205,8 +213,7 @@ defmodule TestServer.HTTP.Server.Httpd do
       {:ip_comm, _options} ->
         :http
 
-      # Before OTP 26 :essl type is used
-      {socket_type, options} when socket_type in ~w(ssl essl)a ->
+      {socket_type, options} when socket_type in @ssl_socket_types ->
         {:https, Keyword.get(options, :cert)}
     end
   end

@@ -78,11 +78,6 @@ defmodule TestServer.SSH.Server do
           user_passwords -> Keyword.put(options, :user_passwords, user_passwords)
         end
       end)
-      |> Keyword.put_new(
-        :no_auth_needed,
-        not Keyword.has_key?(options, :auth_keys) and
-          not Keyword.has_key?(options, :user_passwords)
-      )
       |> Keyword.merge(
         key_cb: key_cb,
         ssh_cli: ssh_cli,
@@ -91,6 +86,7 @@ defmodule TestServer.SSH.Server do
         parallel_login: true
       )
       |> Keyword.merge(daemon_options)
+      |> put_no_auth_needed(options, stacktrace)
       |> put_subsystems(instance, options, stacktrace)
 
     daemon_options =
@@ -102,6 +98,43 @@ defmodule TestServer.SSH.Server do
       end)
 
     {host_keys, daemon_options}
+  end
+
+  # Remove when Elixir 1.15 is no longer supported.
+  # The SSH daemon on OTP 24 requires authentication method.
+  if System.otp_release() == "24" do
+    defp put_no_auth_needed(daemon_options, options, stacktrace) do
+      daemon_options
+      |> Keyword.put_new(
+        :no_auth_needed,
+        not Keyword.has_key?(options, :auth_keys) and
+          not Keyword.has_key?(daemon_options, :user_passwords)
+      )
+      |> Keyword.pop(:no_auth_needed)
+      |> case do
+        {true, _daemon_options} ->
+          message =
+            """
+            expected :no_auth_needed to be false
+
+            OTP 24 requires SSH authentication. Configure :auth_keys or :user_passwords and omit :no_auth_needed.
+            """
+
+          reraise ArgumentError.exception(message: message), stacktrace
+
+        {false, daemon_options} ->
+          daemon_options
+      end
+    end
+  else
+    defp put_no_auth_needed(daemon_options, options, _stacktrace) do
+      Keyword.put_new(
+        daemon_options,
+        :no_auth_needed,
+        not Keyword.has_key?(options, :auth_keys) and
+          not Keyword.has_key?(daemon_options, :user_passwords)
+      )
+    end
   end
 
   defp validate_host_keys!(options, stacktrace) do
@@ -186,8 +219,8 @@ defmodule TestServer.SSH.Server do
 
   defp to_host_key_maps(host_keys, stacktrace) do
     Enum.map(host_keys, fn
-      {:RSAPrivateKey, _, mod, exp, _, _, _, _, _, _, _} = host_key ->
-        fingerprint = :ssh.hostkey_fingerprint({:RSAPublicKey, mod, exp})
+      {:RSAPrivateKey, _, _, _, _, _, _, _, _, _, _} = host_key ->
+        fingerprint = hostkey_fingerprint(host_key)
 
         %{
           key: host_key,
@@ -195,9 +228,9 @@ defmodule TestServer.SSH.Server do
           fingerprint: to_string(fingerprint)
         }
 
-      {:ECPrivateKey, _, _, {:namedCurve, curve_oid}, public_key, _} = host_key ->
+      {:ECPrivateKey, _, _, {:namedCurve, curve_oid}, _, _} = host_key ->
         algorithm = algorithm_for_curve_oid(curve_oid)
-        fingerprint = :ssh.hostkey_fingerprint({{:ECPoint, public_key}, {:namedCurve, curve_oid}})
+        fingerprint = hostkey_fingerprint(host_key)
 
         %{
           key: host_key,
@@ -210,6 +243,30 @@ defmodule TestServer.SSH.Server do
 
         reraise ArgumentError.exception(message), stacktrace
     end)
+  end
+
+  # Remove when Elixir 1.15 is no longer supported.
+  # OTP 24 uses legacy EdDSA tuple.
+  if System.otp_release() == "24" do
+    defp hostkey_fingerprint(
+           {:ECPrivateKey, _, _, {:namedCurve, {1, 3, 101, 112}}, public_key, _}
+         ) do
+      :ssh.hostkey_fingerprint({:ed_pub, :ed25519, public_key})
+    end
+
+    defp hostkey_fingerprint(
+           {:ECPrivateKey, _, _, {:namedCurve, {1, 3, 101, 113}}, public_key, _}
+         ) do
+      :ssh.hostkey_fingerprint({:ed_pub, :ed448, public_key})
+    end
+  end
+
+  defp hostkey_fingerprint({:RSAPrivateKey, _, mod, exp, _, _, _, _, _, _, _}) do
+    :ssh.hostkey_fingerprint({:RSAPublicKey, mod, exp})
+  end
+
+  defp hostkey_fingerprint({:ECPrivateKey, _, _, {:namedCurve, curve_oid}, public_key, _}) do
+    :ssh.hostkey_fingerprint({{:ECPoint, public_key}, {:namedCurve, curve_oid}})
   end
 
   defp algorithm_for_curve_oid({1, 3, 101, 112}), do: :"ssh-ed25519"

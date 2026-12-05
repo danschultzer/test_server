@@ -317,6 +317,9 @@ defmodule TestServer.UDPTest do
                         ]
     end
 
+    # OTP 24 DTLS listener does not use receiver_spawn_opts.
+    @tag :skip_on_otp_24
+
     test "with `transport: :dtls` option when transport accept returns an error" do
       defmodule StartTransportAcceptErrorTest do
         use ExUnit.Case

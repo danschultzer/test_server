@@ -1,6 +1,10 @@
 defmodule TestServer.Integration.SSH.SFTPTest do
   use ExUnit.Case
 
+  # Remove when Elixir 1.15 is no longer supported.
+  # OTP 24 requires explicit SSH authentication.
+  @moduletag :skip_on_otp_24
+
   @ssh_fxp_init 1
   @ssh_fxp_version 2
   @ssh_fxp_open 3

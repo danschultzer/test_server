@@ -80,9 +80,7 @@ defmodule TestServer.TCP do
 
   ## Examples
 
-      TestServer.TCP.start!(
-        listen: [packet: :line]
-      )
+      TestServer.TCP.start!(listen: [packet: :line])
 
       TestServer.TCP.handle(to: fn _data, state -> {:reply, "pong\\r\\n", state} end)
 

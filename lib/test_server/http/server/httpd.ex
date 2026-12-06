@@ -11,9 +11,7 @@ defmodule TestServer.HTTP.Server.Httpd do
 
   ## Usage
 
-      TestServer.HTTP.start!(
-        http_server: {TestServer.HTTP.Server.Httpd, httpd_options}
-      )
+      TestServer.HTTP.start!(http_server: {TestServer.HTTP.Server.Httpd, httpd_options})
   """
   @behaviour TestServer.HTTP.Server
 

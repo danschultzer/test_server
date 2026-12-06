@@ -265,9 +265,9 @@ test ":gen_smtp_client.send_blocking/2", %{test_pid: test_pid} do
     end)
 
   assert :gen_smtp_client.send_blocking(
-            {~c"from@example.com", [~c"to@example.com"], message},
-            options
-          ) == "OK\r\n"
+           {~c"from@example.com", [~c"to@example.com"], message},
+           options
+         ) == "OK\r\n"
 
   assert Task.await(greeting_task) == :ok
 

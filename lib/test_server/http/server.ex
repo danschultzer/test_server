@@ -32,7 +32,8 @@ defmodule TestServer.HTTP.Server do
         end
 
         @impl TestServer.HTTP.Server
-        def socket_pid(%{adapter: {_, data}}), do: data.pid # Or however your adapter provides the pid
+        # Return the PID of the process handling the request
+        def socket_pid(%{adapter: {_, data}}), do: data.pid
       end
   """
   @type scheme :: :http | :https

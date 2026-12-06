@@ -139,15 +139,15 @@ defmodule TestServer.SSH do
       [%{fingerprint: host_fingerprint}] = TestServer.SSH.host_keys()
 
       assert {:ok, conn} =
-        SSHClient.connect(
-          TestServer.SSH.address(),
-          user: "user",
-          auth_methods: "publickey",
-          user_dir: user_dir,
-          silently_accept_hosts: fn _peer, fingerprint ->
-            fingerprint == host_fingerprint
-          end
-        )
+               SSHClient.connect(
+                 TestServer.SSH.address(),
+                 user: "user",
+                 auth_methods: "publickey",
+                 user_dir: user_dir,
+                 silently_accept_hosts: fn _peer, fingerprint ->
+                   fingerprint == host_fingerprint
+                 end
+               )
 
       assert {:ok, channel_id} = SSHClient.session_channel(conn)
       assert SSHClient.send(conn, channel_id, "echo") == :ok
@@ -349,11 +349,12 @@ defmodule TestServer.SSH do
       [host_key | _] = TestServer.SSH.host_keys()
 
       assert {:ok, _conn} =
-        SSHClient.connect(
-          TestServer.SSH.address(),
-          silently_accept_hosts: fn _peer, fingerprint ->
-            fingerprint == host_key.fingerprint
-          end)
+               SSHClient.connect(
+                 TestServer.SSH.address(),
+                 silently_accept_hosts: fn _peer, fingerprint ->
+                   fingerprint == host_key.fingerprint
+                 end
+               )
   """
   @spec host_keys() :: [host_key()]
   def host_keys do

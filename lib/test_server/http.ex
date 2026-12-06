@@ -113,7 +113,7 @@ defmodule TestServer.HTTP do
       ]
 
       assert {:ok, %Req.Response{status: 200, body: "HTTP/2"}} =
-              Req.get(TestServer.HTTP.url(), req_options)
+               Req.get(TestServer.HTTP.url(), req_options)
   """
   @spec start(keyword()) :: {:ok, TestServer.instance()} | {:error, term()}
   def start(options \\ []) do
@@ -320,7 +320,7 @@ defmodule TestServer.HTTP do
       req_options = [connect_options: [transport_opts: [cacerts: cacerts]]]
 
       assert {:ok, %Req.Response{status: 200, body: "HTTP/1.1"}} =
-              Req.get(TestServer.HTTP.url(), req_options)
+               Req.get(TestServer.HTTP.url(), req_options)
   """
   @spec cacerts() :: TestServer.cacerts()
   def cacerts do
@@ -432,7 +432,8 @@ defmodule TestServer.HTTP do
         end,
         to: fn conn ->
           Plug.Conn.resp(conn, 200, "a = 1")
-        end)
+        end
+      )
 
       TestServer.HTTP.handle(to: &Plug.Conn.resp(&1, 200, "PONG"))
       TestServer.HTTP.handle("/")
@@ -522,22 +523,27 @@ defmodule TestServer.HTTP do
 
   `:method` and `:match` are called during the HTTP handshake:
 
-      TestServer.HTTP.websocket("/ws", method: :get, match: fn conn ->
-        conn.params["token"] == "secret"
-      end)
+      TestServer.HTTP.websocket(
+        path: "/ws",
+        method: :get,
+        match: fn conn ->
+          conn.params["token"] == "secret"
+        end
+      )
 
       assert {:ok, _client} = WebSocketClient.start_link(TestServer.HTTP.url("/ws?token=secret"))
 
   `:to` option is also called during the HTTP handshake:
 
-      TestServer.HTTP.websocket("/ws",
+      TestServer.HTTP.websocket(
+        path: "/ws",
         to: fn conn ->
           Plug.Conn.send_resp(conn, 403, "Forbidden")
         end
       )
 
       assert {:error, %WebSockex.RequestError{code: 403}} =
-              WebSocketClient.start_link(TestServer.HTTP.url("/ws"))
+               WebSocketClient.start_link(TestServer.HTTP.url("/ws"))
   """
   @spec websocket(keyword()) :: websocket()
   def websocket(options) when is_list(options) do
@@ -619,7 +625,8 @@ defmodule TestServer.HTTP do
         end,
         to: fn _frame, state ->
           {:reply, {:text, "pong"}, state}
-        end)
+        end
+      )
 
       TestServer.HTTP.websocket_handle(websocket)
 
@@ -675,9 +682,11 @@ defmodule TestServer.HTTP do
 
       assert {:ok, client} = WebSocketClient.start_link(TestServer.HTTP.url("/ws"))
 
-      TestServer.HTTP.websocket_send(websocket, to: fn state ->
-        {:reply, {:text, "hello"}, state}
-      end)
+      TestServer.HTTP.websocket_send(websocket,
+        to: fn state ->
+          {:reply, {:text, "hello"}, state}
+        end
+      )
 
       assert WebSocketClient.receive_message(client) == {:ok, "hello"}
   """

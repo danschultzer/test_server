@@ -93,7 +93,7 @@ req_options = [
 ]
 
 assert {:ok, %Req.Response{status: 200, body: "HTTP/2"}} =
-        Req.get(TestServer.HTTP.url(), req_options)
+         Req.get(TestServer.HTTP.url(), req_options)
 ```
 
 Custom TLS certificates can be used by setting the `:tls` option:

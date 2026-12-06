@@ -354,6 +354,15 @@ defmodule TestServer.HTTPTest do
 
   defp assert_httpd_process_removed(server_pid, attempts) do
     :inets.services()
+    |> case do
+      {:error, :inets_not_started} ->
+        {:ok, _started} = Application.ensure_all_started(:inets)
+
+        []
+
+      services ->
+        services
+    end
     |> Enum.filter(fn
       {:httpd, ^server_pid} -> true
       {:httpd, :restarting} -> true
@@ -2080,8 +2089,6 @@ defmodule TestServer.HTTPTest do
             assert {:ok, client} = WebSocketClient.start_link(TestServer.HTTP.url())
             assert WebSocketClient.send_frame(client, {:text, "ping"}) == :ok
             assert {:ok, frame} = WebSocketClient.receive_frame(client)
-
-            :ok = TestServer.HTTP.stop()
 
             send(__MODULE__, {:websocket, websocket_stacktrace_entry})
             send(__MODULE__, {:websocket_handle, websocket_handle_stacktrace_entry})

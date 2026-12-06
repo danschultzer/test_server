@@ -42,6 +42,10 @@ If the protocol is bidirectional you would also have:
 - Options should mirror the underlying OTP option names verbatim when it makes sense (e.g. `:ipfamily` or `:no_auth_needed`)
 - Options should otherwise use Elixir conventions like snake case (`:on_conflict`, `:max_children`).
 
+### Monitor setup
+
+Call `Process.info(pid, :monitored_by)` after `Process.monitor(pid)` to [synchronize](https://www.erlang.org/doc/system/ref_man_processes.html#signals) the monitor setup. While https://www.erlang.org/doc/apps/erts/erlang.html#is_process_alive/1 suggests `Process.alive?/1` will do the same, in practice it can still leave the monitor in pending state.
+
 ## Submitting a PR
 
 - Write a focused pull request description and link any related issue

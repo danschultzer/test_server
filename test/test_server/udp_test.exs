@@ -240,9 +240,9 @@ defmodule TestServer.UDPTest do
             end
 
           {TestServer.UDP, instance_pid} = instance
+          monitor = Process.monitor(instance_pid)
           options = TestServer.UDP.Instance.options(instance)
           receiver_pid = Keyword.fetch!(options, :receiver)
-          monitor = Process.monitor(instance_pid)
 
           assert Process.exit(receiver_pid, :kill)
           assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
@@ -284,9 +284,9 @@ defmodule TestServer.UDPTest do
             end
 
           {TestServer.UDP, instance_pid} = instance
+          monitor = Process.monitor(instance_pid)
           options = TestServer.UDP.Instance.options(instance)
           receiver_pid = Keyword.fetch!(options, :receiver)
-          monitor = Process.monitor(instance_pid)
 
           assert Process.exit(receiver_pid, :kill)
           assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
@@ -339,19 +339,24 @@ defmodule TestServer.UDPTest do
           receiver_pid =
             instance |> TestServer.UDP.Instance.options() |> Keyword.fetch!(:receiver)
 
-          receiver_monitor = Process.monitor(receiver_pid)
           instance_monitor = Process.monitor(instance_pid)
+          receiver_monitor = Process.monitor(receiver_pid)
+          {:monitored_by, monitorers} = Process.info(receiver_pid, :monitored_by)
+          true = self() in monitorers
           address = TestServer.UDP.address(instance)
           client = Task.async(fn -> DTLSClient.connect(address, verify: :verify_none) end)
 
           try do
-            assert_receive {:DOWN, ^receiver_monitor, :process, ^receiver_pid, reason}, 1_000
-
-            assert_receive {:DOWN, ^instance_monitor, :process, ^instance_pid,
-                            {:shutdown, ^reason}},
+            assert_receive {:DOWN, ^receiver_monitor, :process, ^receiver_pid, receiver_reason},
                            1_000
 
-            send(__MODULE__, {:failure, instance, start_stacktrace_entry, reason})
+            assert_receive {:DOWN, ^instance_monitor, :process, ^instance_pid, instance_reason},
+                           1_000
+
+            send(__MODULE__, {:instance, instance})
+            send(__MODULE__, {:start, start_stacktrace_entry})
+            send(__MODULE__, {:reason, {:receiver, receiver_reason}})
+            send(__MODULE__, {:reason, {:instance, instance_reason}})
           after
             Task.shutdown(client, :brutal_kill)
           end
@@ -361,19 +366,25 @@ defmodule TestServer.UDPTest do
       Process.register(self(), StartTransportAcceptErrorTest)
 
       assert {{io, stacktrace}, _log} = with_log(fn -> assert_test_run_failure() end)
-      assert_received {:failure, instance, start_stacktrace_entry, reason}
+      assert_received {:instance, instance}
+      assert_received {:start, start_stacktrace_entry}
+      assert_received {:reason, {:receiver, receiver_reason}}
+      assert_received {:reason, {:instance, instance_reason}}
+      assert {exception, error_stacktrace} = receiver_reason
+      assert %RuntimeError{} = exception
 
-      assert {%RuntimeError{message: message}, [{TestServer.UDP.Server, :accept_loop, 2, _} | _]} =
-               reason
+      assert "expected listener to accept socket, got: " <> accept_reason =
+               Exception.message(exception)
 
-      assert "expected listener to accept socket, got: " <> accept_reason = message
       assert accept_reason =~ ":badarg"
+      assert [{TestServer.UDP.Server, :accept_loop, 2, _} | _] = error_stacktrace
+      assert instance_reason == {:shutdown, receiver_reason}
 
       expected_error_message =
         """
         ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
-        ** (RuntimeError) #{message}
+        ** (RuntimeError) #{Exception.message(exception)}
         """
 
       expected_trace = "TestServer.UDP.Server.accept_loop/2"
@@ -402,12 +413,12 @@ defmodule TestServer.UDPTest do
             end
 
           {TestServer.UDP, instance_pid} = instance
+          monitor = Process.monitor(instance_pid)
           :ok = TestServer.UDP.handle()
           {:ok, socket} = UDPClient.open()
           :ok = UDPClient.send(socket, TestServer.UDP.address(), "ping")
           {:ok, "ping"} = UDPClient.receive_data(socket)
           [%{owner: owner_pid}] = TestServer.UDP.Instance.peers(instance)
-          monitor = Process.monitor(instance_pid)
 
           assert Process.exit(owner_pid, :kill)
           assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
@@ -449,13 +460,13 @@ defmodule TestServer.UDPTest do
             end
 
           {TestServer.UDP, instance_pid} = instance
+          monitor = Process.monitor(instance_pid)
           peer = TestServer.UDP.peer()
           tls_options = unquote(__MODULE__).tls_options()
           {:ok, socket} = DTLSClient.connect(TestServer.UDP.address(), tls_options)
           :ok = TestServer.UDP.send(peer)
           {:ok, "ping"} = DTLSClient.receive_data(socket)
           [%{owner: owner_pid}] = TestServer.UDP.Instance.peers(instance)
-          monitor = Process.monitor(instance_pid)
 
           assert Process.exit(owner_pid, :kill)
           assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
@@ -601,9 +612,11 @@ defmodule TestServer.UDPTest do
       :ok = TestServer.UDP.send(peer)
       {:ok, "ping"} = UDPClient.receive_data(socket)
       [%{owner: owner_pid}] = TestServer.UDP.Instance.peers(instance)
+      monitor = Process.monitor(owner_pid)
+      {:monitored_by, monitorers} = Process.info(owner_pid, :monitored_by)
+      true = self() in monitorers
       options = TestServer.UDP.Instance.options(instance)
       receiver_pid = Keyword.fetch!(options, :receiver)
-      monitor = Process.monitor(owner_pid)
 
       assert TestServer.UDP.stop() == :ok
 
@@ -624,9 +637,11 @@ defmodule TestServer.UDPTest do
       :ok = TestServer.UDP.send(peer)
       {:ok, "ping"} = DTLSClient.receive_data(socket)
       [%{owner: owner_pid}] = TestServer.UDP.Instance.peers(instance)
+      monitor = Process.monitor(owner_pid)
+      {:monitored_by, monitorers} = Process.info(owner_pid, :monitored_by)
+      true = self() in monitorers
       options = TestServer.UDP.Instance.options(instance)
       receiver_pid = Keyword.fetch!(options, :receiver)
-      monitor = Process.monitor(owner_pid)
 
       assert TestServer.UDP.stop() == :ok
 
@@ -1286,8 +1301,6 @@ defmodule TestServer.UDPTest do
           assert UDPClient.send(socket, TestServer.UDP.address(), "ping") == :ok
           assert {:ok, data} = UDPClient.receive_data(socket)
 
-          :ok = TestServer.UDP.stop()
-
           send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})
         end
@@ -1695,6 +1708,9 @@ defmodule TestServer.UDPTest do
       assert DTLSClient.receive_data(socket) == {:ok, "ping"}
       assert [%{owner: owner_pid}] = TestServer.UDP.Instance.peers(instance)
       monitor = Process.monitor(owner_pid)
+      {:monitored_by, monitorers} = Process.info(owner_pid, :monitored_by)
+      true = self() in monitorers
+
       assert DTLSClient.close(socket) == :ok
       assert_receive {:DOWN, ^monitor, :process, ^owner_pid, _reason}
 

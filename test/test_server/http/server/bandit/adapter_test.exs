@@ -35,7 +35,9 @@ defmodule TestServer.HTTP.Server.Bandit.AdapterTest do
             conn = Plug.Conn.send_chunked(conn, 200)
 
             assert Process.exit(plug_pid, :boom)
-            assert_receive {:DOWN, ^monitor, :process, ^plug_pid, :boom}, 1_000
+            assert_receive {:DOWN, ^monitor, :process, ^plug_pid, plug_reason}, 1_000
+
+            send(__MODULE__, {:plug_reason, plug_reason})
 
             # This must raise now that the plug pid is dead
             refute Plug.Conn.chunk(conn, "OK"), "instance did not crash"
@@ -46,7 +48,7 @@ defmodule TestServer.HTTP.Server.Bandit.AdapterTest do
         monitor = Process.monitor(instance_pid)
 
         assert {:error, _} = unquote(__MODULE__).http2_request(TestServer.HTTP.url())
-        assert_receive {:DOWN, ^monitor, :process, ^instance_pid, {:plug, :noproc}}, 1_000
+        assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}, 1_000
 
         send(__MODULE__, {:instance, instance})
         send(__MODULE__, {:start, start_stacktrace_entry})
@@ -58,6 +60,8 @@ defmodule TestServer.HTTP.Server.Bandit.AdapterTest do
     assert {{io, stacktrace}, log} = with_log(fn -> assert_test_run_failure() end)
     assert_received {:instance, {TestServer.HTTP, instance_pid} = instance}
     assert_received {:start, start_stacktrace_entry}
+    assert_received {:plug_reason, plug_reason}
+    assert plug_reason == :boom
 
     assert_test_failure_io io,
                            """

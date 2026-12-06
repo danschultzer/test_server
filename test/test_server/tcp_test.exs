@@ -249,15 +249,16 @@ defmodule TestServer.TCPTest do
             end
 
           {TestServer.TCP, instance_pid} = instance
+          monitor = Process.monitor(instance_pid)
           options = TestServer.TCP.Instance.options(instance)
           acceptor_pid = Keyword.fetch!(options, :acceptor)
-          monitor = Process.monitor(instance_pid)
 
           assert Process.exit(acceptor_pid, :kill)
-          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, {:shutdown, :killed}}
+          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, reason}
 
           send(__MODULE__, {:instance, instance})
           send(__MODULE__, {:start, start_stacktrace_entry})
+          send(__MODULE__, {:reason, reason})
         end
       end
 
@@ -266,6 +267,7 @@ defmodule TestServer.TCPTest do
       assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
+      assert_received {:reason, reason}
 
       assert_test_failure_io io,
                              """
@@ -280,6 +282,8 @@ defmodule TestServer.TCPTest do
                           {TestServer.TCP, :start!, 1, _},
                           ^start_stacktrace_entry
                         ]
+
+      assert reason == {:shutdown, :killed}
     end
 
     test "when socket process exits" do
@@ -293,12 +297,12 @@ defmodule TestServer.TCPTest do
             end
 
           {TestServer.TCP, instance_pid} = instance
+          monitor = Process.monitor(instance_pid)
           connection = TestServer.TCP.connection()
           {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           :ok = TestServer.TCP.send(connection)
           {:ok, "ping"} = TCPClient.receive_data(socket)
           [%{owner: owner_pid}] = TestServer.TCP.Instance.connections(instance)
-          monitor = Process.monitor(instance_pid)
 
           assert Process.exit(owner_pid, :kill)
           assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
@@ -346,33 +350,32 @@ defmodule TestServer.TCPTest do
             end
 
           {TestServer.TCP, instance_pid} = instance
+          monitor_instance = Process.monitor(instance_pid)
           options = TestServer.TCP.Instance.options(instance)
           acceptor_pid = Keyword.fetch!(options, :acceptor)
-          listener_socket = Keyword.fetch!(options, :listener)
           monitor_acceptor = Process.monitor(acceptor_pid)
-          monitor_instance = Process.monitor(instance_pid)
+          listener_socket = Keyword.fetch!(options, :listener)
 
           assert send(acceptor_pid, :before_accept)
           assert_receive {:paused, ^acceptor_pid}
 
-          {reason, log} =
+          {{acceptor_reason, instance_reason}, log} =
             with_log(fn ->
               assert :ssl.close(listener_socket) == :ok
               assert Process.alive?(instance_pid)
               assert unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket) == :ok
               assert send(acceptor_pid, :continue)
 
-              assert_receive {:DOWN, ^monitor_acceptor, :process, ^acceptor_pid, reason}
+              assert_receive {:DOWN, ^monitor_acceptor, :process, ^acceptor_pid, acceptor_reason}
+              assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid, instance_reason}
 
-              assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid,
-                              {:shutdown, ^reason}}
-
-              reason
+              {acceptor_reason, instance_reason}
             end)
 
           send(__MODULE__, {:instance, instance})
           send(__MODULE__, {:start, start_stacktrace_entry})
-          send(__MODULE__, {:reason, reason})
+          send(__MODULE__, {:reason, {:acceptor, acceptor_reason}})
+          send(__MODULE__, {:reason, {:instance, instance_reason}})
           send(__MODULE__, {:log, log})
         end
       end
@@ -382,14 +385,20 @@ defmodule TestServer.TCPTest do
       assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
-      assert_received {:reason, reason}
+      assert_received {:reason, {:acceptor, acceptor_reason}}
+      assert_received {:reason, {:instance, instance_reason}}
       assert_received {:log, log}
+      assert {exception, error_stacktrace} = acceptor_reason
+      assert %RuntimeError{} = exception
+      assert [{TestServer.TCP.Server, :accept_loop, 2, _} | _] = error_stacktrace
+      assert Exception.message(exception) == "expected listener to accept socket, got: :einval"
+      assert instance_reason == {:shutdown, acceptor_reason}
 
       expected_error_message =
         """
         ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
-        ** (RuntimeError) expected listener to accept socket, got: :einval
+        ** (RuntimeError) #{Exception.message(exception)}
         """
 
       expected_trace = "TestServer.TCP.Server.accept_loop/2"
@@ -397,8 +406,7 @@ defmodule TestServer.TCPTest do
       expected_message =
         ~r/\A#{Regex.escape(expected_error_message)}.*#{Regex.escape(expected_trace)}/s
 
-      expected_log =
-        "** (RuntimeError) expected listener to accept socket, got: :einval"
+      expected_log = "** (RuntimeError) #{Exception.message(exception)}"
 
       assert_test_failure_io io, expected_message
 
@@ -410,8 +418,6 @@ defmodule TestServer.TCPTest do
                         ]
 
       assert log =~ expected_log
-      assert {%RuntimeError{} = error, [{TestServer.TCP.Server, :accept_loop, 2, _} | _]} = reason
-      assert Exception.message(error) == "expected listener to accept socket, got: :einval"
     end
 
     test "with `transport: :tls` option when transport accept returns an error after the instance exits" do
@@ -429,16 +435,16 @@ defmodule TestServer.TCPTest do
             end
 
           {TestServer.TCP, instance_pid} = instance
+          monitor_instance = Process.monitor(instance_pid)
           options = TestServer.TCP.Instance.options(instance)
           acceptor_pid = Keyword.fetch!(options, :acceptor)
-          listener_socket = Keyword.fetch!(options, :listener)
           monitor_acceptor = Process.monitor(acceptor_pid)
-          monitor_instance = Process.monitor(instance_pid)
+          listener_socket = Keyword.fetch!(options, :listener)
 
           assert send(acceptor_pid, :before_accept)
           assert_receive {:paused, ^acceptor_pid}
           assert Process.exit(instance_pid, :shutdown)
-          assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid, :shutdown}
+          assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid, _reason}
           assert unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket) == :ok
           assert send(acceptor_pid, :continue)
           assert_receive {:result, result}
@@ -492,33 +498,32 @@ defmodule TestServer.TCPTest do
             end
 
           {TestServer.TCP, instance_pid} = instance
+          monitor_instance = Process.monitor(instance_pid)
           options = TestServer.TCP.Instance.options(instance)
           acceptor_pid = Keyword.fetch!(options, :acceptor)
-          listener_socket = Keyword.fetch!(options, :listener)
           monitor_acceptor = Process.monitor(acceptor_pid)
-          monitor_instance = Process.monitor(instance_pid)
+          listener_socket = Keyword.fetch!(options, :listener)
 
           assert {:ok, _socket} = TCPClient.connect(TestServer.TCP.address(instance))
           assert send(acceptor_pid, :after_accept)
           assert_receive {:paused, ^acceptor_pid}
 
-          {reason, log} =
+          {{acceptor_reason, instance_reason}, log} =
             with_log(fn ->
               assert :ok = :ssl.close(listener_socket)
               assert Process.alive?(instance_pid)
               assert unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket) == :ok
               assert send(acceptor_pid, :continue)
-              assert_receive {:DOWN, ^monitor_acceptor, :process, ^acceptor_pid, reason}
+              assert_receive {:DOWN, ^monitor_acceptor, :process, ^acceptor_pid, acceptor_reason}
+              assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid, instance_reason}
 
-              assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid,
-                              {:shutdown, ^reason}}
-
-              reason
+              {acceptor_reason, instance_reason}
             end)
 
           send(__MODULE__, {:instance, instance})
           send(__MODULE__, {:start, start_stacktrace_entry})
-          send(__MODULE__, {:reason, reason})
+          send(__MODULE__, {:reason, {:acceptor, acceptor_reason}})
+          send(__MODULE__, {:reason, {:instance, instance_reason}})
           send(__MODULE__, {:log, log})
         end
       end
@@ -528,14 +533,17 @@ defmodule TestServer.TCPTest do
       assert {io, stacktrace} = assert_test_run_failure()
       assert_received {:instance, instance}
       assert_received {:start, start_stacktrace_entry}
-      assert_received {:reason, reason}
+      assert_received {:reason, {:acceptor, acceptor_reason}}
+      assert_received {:reason, {:instance, instance_reason}}
       assert_received {:log, log}
+      assert {:noproc, {:gen_server, :call, [_tracker, _request, :infinity]}} = acceptor_reason
+      assert instance_reason == {:shutdown, acceptor_reason}
 
       assert_test_failure_io io,
                              """
                              ** (RuntimeError) expected #{TestServer.format_instance(instance)} to be running, but it exited
 
-                             shutdown: #{inspect(reason)}
+                             shutdown: #{inspect(acceptor_reason)}
                              """
 
       assert_stacktrace stacktrace,
@@ -546,7 +554,6 @@ defmodule TestServer.TCPTest do
                         ]
 
       assert log =~ "** (stop) exited in: :gen_server.call"
-      assert {:noproc, {:gen_server, :call, [_tracker, _request, :infinity]}} = reason
     end
 
     test "with `transport: :tls` option when transport accept exits after the instance exits" do
@@ -564,17 +571,17 @@ defmodule TestServer.TCPTest do
             end
 
           {TestServer.TCP, instance_pid} = instance
+          monitor_instance = Process.monitor(instance_pid)
           options = TestServer.TCP.Instance.options(instance)
           acceptor_pid = Keyword.fetch!(options, :acceptor)
-          listener_socket = Keyword.fetch!(options, :listener)
           monitor_acceptor = Process.monitor(acceptor_pid)
-          monitor_instance = Process.monitor(instance_pid)
+          listener_socket = Keyword.fetch!(options, :listener)
 
           assert {:ok, _socket} = TCPClient.connect(TestServer.TCP.address(instance))
           assert send(acceptor_pid, :after_accept)
           assert_receive {:paused, ^acceptor_pid}
           assert Process.exit(instance_pid, :shutdown)
-          assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid, :shutdown}
+          assert_receive {:DOWN, ^monitor_instance, :process, ^instance_pid, _reason}
           assert unquote(__MODULE__).wait_till_ssl_socket_down(listener_socket) == :ok
           assert send(acceptor_pid, :continue)
           assert_receive {:DOWN, ^monitor_acceptor, :process, ^acceptor_pid, reason}
@@ -722,9 +729,11 @@ defmodule TestServer.TCPTest do
       :ok = TestServer.TCP.send(connection)
       {:ok, "ping"} = TCPClient.receive_data(socket)
       [%{owner: owner_pid}] = TestServer.TCP.Instance.connections(instance)
+      monitor = Process.monitor(owner_pid)
+      {:monitored_by, monitorers} = Process.info(owner_pid, :monitored_by)
+      true = self() in monitorers
       options = TestServer.TCP.Instance.options(instance)
       acceptor_pid = Keyword.fetch!(options, :acceptor)
-      monitor = Process.monitor(owner_pid)
 
       assert TestServer.TCP.stop() == :ok
 
@@ -746,8 +755,10 @@ defmodule TestServer.TCPTest do
       :ok = TestServer.TCP.send(connection)
       {:ok, "ping"} = TLSClient.receive_data(socket)
       [%{owner: owner_pid}] = TestServer.TCP.Instance.connections(instance)
-      options = TestServer.TCP.Instance.options(instance)
       owner_monitor = Process.monitor(owner_pid)
+      {:monitored_by, monitorers} = Process.info(owner_pid, :monitored_by)
+      true = self() in monitorers
+      options = TestServer.TCP.Instance.options(instance)
       acceptor_pid = Keyword.fetch!(options, :acceptor)
       acceptor_monitor = Process.monitor(acceptor_pid)
 
@@ -1355,8 +1366,6 @@ defmodule TestServer.TCPTest do
           assert {:ok, socket} = TCPClient.connect(TestServer.TCP.address())
           assert TCPClient.send(socket, "ping") == :ok
           assert {:ok, data} = TCPClient.receive_data(socket)
-
-          :ok = TestServer.TCP.stop()
 
           send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})

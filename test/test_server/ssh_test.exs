@@ -497,9 +497,10 @@ defmodule TestServer.SSHTest do
             end
 
           {TestServer.SSH, instance_pid} = instance
+          monitor = Process.monitor(instance_pid)
+          _ = Process.info(instance_pid, :monitored_by)
           options = TestServer.SSH.Instance.options(instance)
           daemon_pid = Keyword.fetch!(options, :daemon)
-          monitor = Process.monitor(instance_pid)
 
           assert Process.exit(daemon_pid, :kill)
           assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
@@ -1358,8 +1359,6 @@ defmodule TestServer.SSHTest do
             end
 
           assert {:ok, %{data: data, exit_status: 1}} = unquote(__MODULE__).ssh_exec("ping")
-
-          :ok = TestServer.SSH.stop()
 
           send(__MODULE__, {:handle, handle_stacktrace_entry})
           send(__MODULE__, {:data, data})

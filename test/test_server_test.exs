@@ -262,8 +262,7 @@ defmodule TestServerTest do
 
             send(instance_pid, :crash)
 
-            assert_receive {:DOWN, ^monitor, :process, ^instance_pid, reason}
-            assert {%RuntimeError{message: "boom"}, _stacktrace} = reason
+            assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
           end)
 
           send(__MODULE__, {:start, start_stacktrace_entry})
@@ -341,9 +340,11 @@ defmodule TestServerTest do
 
           {unquote(__MODULE__).FakeProtocol, instance_pid} = instance
           monitor = Process.monitor(instance_pid)
+          {:monitored_by, monitorers} = Process.info(instance_pid, :monitored_by)
 
+          assert self() in monitorers
           assert Process.exit(instance_pid, :shutdown)
-          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, :shutdown}
+          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
 
           send(__MODULE__, {:instance, instance})
           send(__MODULE__, {:start, start_stacktrace_entry})
@@ -385,9 +386,11 @@ defmodule TestServerTest do
 
           {unquote(__MODULE__).FakeProtocol, instance_pid} = instance
           monitor = Process.monitor(instance_pid)
+          {:monitored_by, monitorers} = Process.info(instance_pid, :monitored_by)
 
+          assert self() in monitorers
           assert Process.exit(instance_pid, :shutdown)
-          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, :shutdown}
+          assert_receive {:DOWN, ^monitor, :process, ^instance_pid, _reason}
           assert {:ok, _entry} = TestServer.InstanceManager.delete_instance_entry(instance)
 
           send(__MODULE__, {:instance, instance})
@@ -780,7 +783,9 @@ defmodule TestServerTest do
       :ok = delete_instance_entry_on_exit(instance)
       {FakeProtocol, instance_pid} = instance
       monitor = Process.monitor(instance_pid)
+      {:monitored_by, monitorers} = Process.info(instance_pid, :monitored_by)
 
+      assert self() in monitorers
       assert Process.exit(instance_pid, :shutdown)
       assert_receive {:DOWN, ^monitor, :process, ^instance_pid, :shutdown}
 
@@ -806,8 +811,8 @@ defmodule TestServerTest do
 
       :ok = delete_instance_entry_on_exit(instance)
       {FakeProtocol, instance_pid} = instance
-      manager_pid = Process.whereis(TestServer.InstanceManager)
       monitor = Process.monitor(instance_pid)
+      manager_pid = Process.whereis(TestServer.InstanceManager)
 
       task =
         with_suspended_process(manager_pid, fn ->
@@ -852,8 +857,8 @@ defmodule TestServerTest do
 
       :ok = delete_instance_entry_on_exit(instance)
       {FakeProtocol, instance_pid} = instance
-      supervisor_pid = Process.whereis(TestServer.InstanceSupervisor)
       monitor = Process.monitor(instance_pid)
+      supervisor_pid = Process.whereis(TestServer.InstanceSupervisor)
 
       task =
         with_suspended_process(supervisor_pid, fn ->

@@ -1,5 +1,10 @@
 defmodule TestServer.SSHTest do
   use ExUnit.Case
+
+  # Remove when Elixir 1.15 is no longer supported.
+  # Most of the tests rely on SSH startup without configured authentication.
+  @moduletag :skip_on_otp_24
+
   doctest TestServer.SSH
 
   import TestServer.TestHelper
@@ -15,6 +20,8 @@ defmodule TestServer.SSHTest do
   end
 
   describe "start/1" do
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "with invalid options" do
       assert_raise_at_call ArgumentError,
                            ~r/unknown keys \[:invalid\] in \[invalid: :option\]/ do
@@ -22,6 +29,8 @@ defmodule TestServer.SSHTest do
       end
     end
 
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "with invalid `:port` option" do
       assert_raise_at_call ArgumentError,
                            "expected :port to be an integer from 0 to 65535, got: :invalid" do
@@ -29,6 +38,8 @@ defmodule TestServer.SSHTest do
       end
     end
 
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "with invalid `:ip` option" do
       assert_raise_at_call ArgumentError,
                            "expected :ip to be an IP tuple, :any, or :loopback, got: :invalid" do
@@ -36,6 +47,8 @@ defmodule TestServer.SSHTest do
       end
     end
 
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "with invalid `:ipfamily` option" do
       assert_raise_at_call ArgumentError,
                            "expected :ipfamily to be one of :inet or :inet6, got: :invalid" do
@@ -43,6 +56,8 @@ defmodule TestServer.SSHTest do
       end
     end
 
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "with invalid `:host_keys` option" do
       assert_raise_at_call ArgumentError,
                            "expected :host_keys to be a 2-arity function or a list, got: :invalid" do
@@ -62,6 +77,8 @@ defmodule TestServer.SSHTest do
       end
     end
 
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "with invalid `:auth_keys` option" do
       assert_raise_at_call ArgumentError,
                            "expected :auth_keys to be a 3-arity function or a list, got: :invalid" do
@@ -88,6 +105,8 @@ defmodule TestServer.SSHTest do
       end
     end
 
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "with invalid `daemon: [log_level: ...]` option" do
       assert_raise_at_call ArgumentError,
                            "expected :log_level in :daemon to be one of :emergency, :alert, :critical, :error, :warning, :notice, :info, :debug, :none, :all, got: :invalid" do
@@ -250,6 +269,8 @@ defmodule TestServer.SSHTest do
       end
     end
 
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "with `:auth_keys` option list", context do
       {:RSAPrivateKey, _, mod, exp, _, _, _, _, _, _, _} =
         auth_key_1 = :public_key.generate_key({:rsa, 2048, 65_537})
@@ -269,6 +290,15 @@ defmodule TestServer.SSHTest do
           {"user", auth_key_2_public_key}
         ]
       )
+
+      assert capture_log(fn ->
+               assert {:error, "Unable to connect using the available authentication methods"} =
+                        SSHClient.connect(TestServer.SSH.address(),
+                          user: "test",
+                          password: "test",
+                          auth_methods: "password"
+                        )
+             end) =~ "User auth failed for: \"test\""
 
       assert capture_log(fn ->
                assert {:error, "Unable to connect using the available authentication methods"} =
@@ -293,6 +323,8 @@ defmodule TestServer.SSHTest do
                )
     end
 
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "with `:auth_keys` option function", context do
       {:RSAPrivateKey, _, mod, exp, _, _, _, _, _, _, _} =
         auth_key = :public_key.generate_key({:rsa, 2048, 65_537})
@@ -322,6 +354,8 @@ defmodule TestServer.SSHTest do
                )
     end
 
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "with `:user_passwords` option" do
       TestServer.SSH.start!(user_passwords: [{"user", "pass"}])
 
@@ -356,6 +390,21 @@ defmodule TestServer.SSHTest do
       TestServer.SSH.start!(no_auth_needed: true)
 
       assert {:ok, _conn} = SSHClient.connect(TestServer.SSH.address())
+    end
+
+    # Remove when Elixir 1.15 is no longer supported.
+    if System.otp_release() == "24" do
+      @tag skip_on_otp_24: false
+      test "on OTP 24" do
+        assert_raise_at_call ArgumentError,
+                             """
+                             expected :no_auth_needed to be false
+
+                             OTP 24 requires SSH authentication. Configure :auth_keys or :user_passwords and omit :no_auth_needed.
+                             """ do
+          TestServer.SSH.start()
+        end
+      end
     end
 
     test "with `:subsystems` option" do
@@ -558,6 +607,8 @@ defmodule TestServer.SSHTest do
       assert is_pid(instance_pid)
     end
 
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "when start fails due to server option validation" do
       assert_raise_at_call ArgumentError do
         TestServer.SSH.start!(port: :invalid)
@@ -598,6 +649,8 @@ defmodule TestServer.SSHTest do
   end
 
   describe "stop/1" do
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "when no instance running" do
       assert_raise_at_call RuntimeError,
                            "expected TestServer.SSH.Instance to be running" do
@@ -668,6 +721,8 @@ defmodule TestServer.SSHTest do
   end
 
   describe "address/2" do
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "when no instance running" do
       assert_raise_at_call RuntimeError,
                            "expected TestServer.SSH.Instance to be running" do
@@ -782,6 +837,8 @@ defmodule TestServer.SSHTest do
   end
 
   describe "host_keys/1" do
+    # Remove tag when Elixir 1.15 is no longer supported.
+    @tag skip_on_otp_24: false
     test "when no instance running" do
       assert_raise_at_call RuntimeError,
                            "expected TestServer.SSH.Instance to be running" do
